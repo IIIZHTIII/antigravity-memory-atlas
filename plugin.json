@@ -1,0 +1,12 @@
+{
+  "name": "memory-atlas",
+  "displayName": "Memory Atlas 记忆星图",
+  "version": "1.0.0",
+  "description": "Antigravity 原生持久化记忆与 3D 玻璃神经脑图 / 2D 知识图谱可视化插件（融合 cdeust/memory-monitor 与 mjherich/memory-visualizer，支持中英混合检索、Hook 自动唤起与双向编辑）。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开记忆星图，看看我目前的跨项目记忆网络",
+    "把刚刚拍板的关键架构决策和踩坑经验记住到记忆星图里",
+    "同步本地 Antigravity 规则、交接摘要与文档到记忆星图"
+  ]
+}

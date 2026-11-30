@@ -1,0 +1,48 @@
+{
+  "name": "antigravity-memory-atlas",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Neural 3D Brain & 2D Knowledge Graph Memory Visualizer MCP App plugin for Google Antigravity",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:ui": "vite build",
+    "build:server": "esbuild server/index.ts --bundle --platform=node --target=node24 --format=esm --external:node:sqlite --outfile=dist/server/index.mjs",
+    "build:hook": "esbuild hooks/memory_hook.ts --bundle --platform=node --target=node24 --format=esm --external:node:sqlite --outfile=dist/hooks/memory_hook.mjs",
+    "sync:bundle": "node scripts/sync-bundle.mjs",
+    "build": "npm run build:ui && npm run build:server && npm run build:hook && npm run sync:bundle",
+    "deploy": "node scripts/deploy.mjs",
+    "verify": "node scripts/verify.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "d3": "^7.9.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "three": "^0.174.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/d3": "^7.4.3",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.174.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vite-plugin-singlefile": "^2.2.0"
+  },
+  "license": "MIT",
+  "author": "IIIZHTIII",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/IIIZHTIII/memory-atlas.git"
+  },
+  "homepage": "https://github.com/IIIZHTIII/memory-atlas#readme",
+  "bugs": {
+    "url": "https://github.com/IIIZHTIII/memory-atlas/issues"
+  }
+}
