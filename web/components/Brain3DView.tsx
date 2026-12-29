@@ -119,11 +119,14 @@ function normalizeAngleDelta(delta: number): number {
 }
 
 function clampToVolume(x: number, y: number, z: number, S: number): Vec3 {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+    return { x: 0, y: 0, z: 0 };
+  }
   const rx = 248 * S;
   const ry = 172 * S;
   const rz = 228 * S;
   const d = (x / rx) ** 2 + (y / ry) ** 2 + (z / rz) ** 2;
-  if (d <= 1) return { x, y, z };
+  if (!Number.isFinite(d) || d <= 1) return { x, y, z };
   const k = 0.96 / Math.sqrt(d);
   return { x: x * k, y: y * k, z: z * k };
 }
@@ -226,9 +229,10 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
       const degree = degMap.get(entity.id) ?? 0;
       const isHub = entity.entityType === 'project';
       const plasticity = computePlasticity(entity);
+      const imp = Number.isFinite(entity.importance) ? entity.importance : 3;
       const baseRadius = isHub
         ? 11.8 + Math.min(degree, 10) * 0.42
-        : 6.2 + entity.importance * 0.65 + Math.min(degree, 8) * 0.24;
+        : 6.2 + imp * 0.65 + Math.min(degree, 8) * 0.24;
       return {
         entity,
         x: 0,
@@ -277,13 +281,14 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
         byProject.set(key, list);
       }
 
-      let gIdx = 0;
+      const orphanNodes: PositionedNode[] = [];
       for (const [proj, group] of byProject.entries()) {
-        const hub = hubByProj.get(proj);
+        const rootProj = proj.includes('/') ? proj.split('/')[0] : proj;
+        const hub = hubByProj.get(proj) ?? hubByProj.get(rootProj);
         if (hub) {
           group.forEach((c, ci) => {
             const ct = (ci + 0.5) / Math.max(group.length, 1);
-            const inc = Math.acos(1 - 2 * ct);
+            const inc = Math.acos(clamp(1 - 2 * ct, -1, 1));
             const az = ci * GOLDEN + 0.9;
             const dr = (80 + (ci % 4) * 22) * S;
             const p = clampToVolume(
@@ -297,24 +302,26 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
             c.z = p.z;
           });
         } else {
-          group.forEach((c) => {
-            const i = gIdx++;
-            const t = (i + 0.5) / Math.max(group.length + 2, 1);
-            const inc = Math.acos(1 - 2 * t);
-            const az = i * GOLDEN;
-            const rr = (96 + (i % 3) * 32) * S;
-            const p = clampToVolume(
-              Math.sin(inc) * Math.cos(az) * rr,
-              Math.cos(inc) * rr * 0.74,
-              Math.sin(inc) * Math.sin(az) * rr,
-              S
-            );
-            c.x = p.x;
-            c.y = p.y;
-            c.z = p.z;
-          });
+          orphanNodes.push(...group);
         }
       }
+
+      const orphanTotal = Math.max(orphanNodes.length, 1);
+      orphanNodes.forEach((c, oi) => {
+        const t = (oi + 0.5) / orphanTotal;
+        const inc = Math.acos(clamp(1 - 2 * t, -1, 1));
+        const az = oi * GOLDEN;
+        const rr = (96 + (oi % 3) * 32) * S;
+        const p = clampToVolume(
+          Math.sin(inc) * Math.cos(az) * rr,
+          Math.cos(inc) * rr * 0.74,
+          Math.sin(inc) * Math.sin(az) * rr,
+          S
+        );
+        c.x = p.x;
+        c.y = p.y;
+        c.z = p.z;
+      });
 
       // Strong 3D repulsion relaxation so every sphere sits well apart with clean breathing room
       const minSep = 82 * S;
@@ -326,7 +333,9 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
             const dx = b.x - a.x;
             const dy = b.y - a.y;
             const dz = b.z - a.z;
-            const dist = Math.hypot(dx, dy, dz) || 0.01;
+            const rawDist = Math.hypot(dx, dy, dz);
+            if (!Number.isFinite(rawDist)) continue;
+            const dist = rawDist > 0.01 ? rawDist : 0.01;
             const targetSep = minSep + (a.baseRadius + b.baseRadius) * 1.65;
             if (dist < targetSep) {
               const push = ((targetSep - dist) / targetSep) * 4.0;
@@ -351,7 +360,9 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
           const dx = b.x - a.x;
           const dy = b.y - a.y;
           const dz = b.z - a.z;
-          const dist = Math.hypot(dx, dy, dz) || 1;
+          const rawDist = Math.hypot(dx, dy, dz);
+          if (!Number.isFinite(rawDist) || rawDist <= 0) continue;
+          const dist = rawDist;
           const ideal = 118 * S;
           if (dist > ideal) {
             const pull = (dist - ideal) * 0.012;
@@ -754,7 +765,8 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
           ctx.strokeStyle = isLight
             ? `rgba(100, 116, 139, ${alpha.toFixed(3)})`
             : `rgba(148, 163, 184, ${alpha.toFixed(3)})`;
-          ctx.lineWidth = clamp((0.8 + edge.rel.weight * 0.55) * ((ps.scale + pt.scale) * 0.5), 0.75, 1.5);
+          const edgeWeight = Number.isFinite(edge.rel.weight) ? edge.rel.weight : 0.6;
+          ctx.lineWidth = clamp((0.8 + edgeWeight * 0.55) * ((ps.scale + pt.scale) * 0.5), 0.75, 1.5);
         }
         ctx.stroke();
 

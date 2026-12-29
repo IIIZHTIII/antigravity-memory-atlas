@@ -196,7 +196,12 @@ export const Graph2DView: React.FC<Graph2DViewProps> = ({
 
     // Save current node positions into cache before updating topology
     for (const old of nodesRef.current) {
-      if (typeof old.x === 'number' && typeof old.y === 'number') {
+      if (
+        typeof old.x === 'number' &&
+        typeof old.y === 'number' &&
+        Number.isFinite(old.x) &&
+        Number.isFinite(old.y)
+      ) {
         posCacheRef.current.set(old.id, {
           x: old.x,
           y: old.y,
@@ -246,10 +251,11 @@ export const Graph2DView: React.FC<Graph2DViewProps> = ({
 
     const nodes: SimNode[] = entities.map((e, idx) => {
       const deg = degMap.get(e.id) ?? 0;
+      const imp = Number.isFinite(e.importance) ? e.importance : 3;
       const radius =
         e.entityType === 'project'
           ? 18 + Math.min(deg, 10) * 1.0
-          : 9.5 + e.importance * 1.45 + Math.min(deg, 8) * 0.55;
+          : 9.5 + imp * 1.45 + Math.min(deg, 8) * 0.55;
       const cached = posCacheRef.current.get(e.id);
       if (cached) {
         reusedCount++;

@@ -1,6 +1,6 @@
 {
   "name": "antigravity-memory-atlas",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Neural 3D Brain & 2D Knowledge Graph Memory Visualizer MCP App plugin for Google Antigravity",
   "scripts": {

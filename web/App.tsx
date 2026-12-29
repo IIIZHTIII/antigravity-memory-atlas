@@ -1158,7 +1158,7 @@ const CreateEntityModal: React.FC<{
           <input
             className="ma-input"
             required
-            placeholder="例如：PostgreSQL 批量写入调优决策"
+            placeholder="例如：数据库批量插入调优决策"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />

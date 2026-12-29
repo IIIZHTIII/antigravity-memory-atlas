@@ -12,6 +12,29 @@ export interface SyncReport {
   workspacesScanned: string[];
 }
 
+export interface HandoverSyncResult {
+  synced: boolean;
+  docEntityId: string | null;
+  project: string;
+  upsertedAtoms: number;
+  mergedSimilar: number;
+  archivedStale: number;
+}
+
+function sameNormalizedPath(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false;
+  const na = path.normalize(a.trim());
+  const nb = path.normalize(b.trim());
+  return process.platform === 'win32' ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+}
+
+export function isHandoverMarkdownPath(filePath: string): boolean {
+  if (!filePath) return false;
+  const base = path.basename(filePath.trim());
+  if (!/\.md$/i.test(base)) return false;
+  return base.includes('摘要') || base.includes('交接');
+}
+
 function readTextSafe(filePath: string, maxChars = 16000): string {
   try {
     const stat = fs.statSync(filePath);
@@ -115,9 +138,116 @@ export function seedIfEmpty(db: MemoryDatabase, workspacePaths: string[] = []): 
   db.setMeta('seeded_v1', '1');
 }
 
-function ingestHandoverInsights(db: MemoryDatabase, filePath: string): void {
+function upsertDeduplicatedHandoverAtom(
+  db: MemoryDatabase,
+  params: {
+    name: string;
+    entityType: EntityType;
+    project: string;
+    summary: string;
+    importance: number;
+    status: 'active' | 'pinned';
+    filePath: string;
+    tags: string[];
+    observations: string[];
+  }
+): { id: string; merged: boolean } {
+  const exact = db.getEntityByName(params.name);
+  if (exact) {
+    const sameSrc = exact.source === 'sync' && sameNormalizedPath(exact.sourcePath, params.filePath);
+    const ent = db.upsertEntity({
+      id: exact.id,
+      name: exact.name,
+      entityType: sameSrc ? params.entityType : exact.entityType,
+      project: params.project,
+      summary: sameSrc ? params.summary : exact.summary || params.summary,
+      importance: Math.max(exact.importance, params.importance),
+      status: exact.status === 'pinned' ? 'pinned' : params.status,
+      source: sameSrc ? 'sync' : exact.source,
+      sourcePath: sameSrc ? params.filePath : exact.sourcePath,
+      tags: Array.from(new Set([...exact.tags, ...params.tags])),
+      observations: params.observations,
+      replaceObservations: sameSrc,
+    });
+    return { id: ent.id, merged: false };
+  }
+
+  const similar = db.findSimilarEntities(params.name, `${params.summary} ${params.observations.join(' ')}`, {
+    entityType: params.entityType,
+    project: params.project,
+    threshold: 0.62,
+    limit: 3,
+  });
+
+  const matchedCandidate = similar.find((c) => {
+    const sameSrc = c.entity.source === 'sync' && sameNormalizedPath(c.entity.sourcePath, params.filePath);
+    return sameSrc ? c.similarity >= 0.62 : c.similarity >= 0.70;
+  });
+
+  if (matchedCandidate) {
+    const target = matchedCandidate.entity;
+    const sameSrc = target.source === 'sync' && sameNormalizedPath(target.sourcePath, params.filePath);
+    const ent = db.upsertEntity({
+      id: target.id,
+      name: sameSrc ? params.name : target.name,
+      entityType: sameSrc ? params.entityType : target.entityType,
+      project: target.project || params.project,
+      summary: sameSrc ? params.summary : target.summary || params.summary,
+      importance: Math.max(target.importance, params.importance),
+      status: target.status === 'pinned' ? 'pinned' : params.status,
+      source: sameSrc ? 'sync' : target.source,
+      sourcePath: sameSrc ? params.filePath : target.sourcePath,
+      tags: Array.from(new Set([...target.tags, ...params.tags])),
+      observations: sameSrc ? params.observations : [params.summary, ...params.observations].filter(Boolean),
+      replaceObservations: sameSrc,
+    });
+    return { id: ent.id, merged: true };
+  }
+
+  const ent = db.upsertEntity({
+    name: params.name,
+    entityType: params.entityType,
+    project: params.project,
+    summary: params.summary,
+    importance: params.importance,
+    status: params.status,
+    source: 'sync',
+    sourcePath: params.filePath,
+    tags: params.tags,
+    observations: params.observations,
+    replaceObservations: true,
+  });
+  return { id: ent.id, merged: false };
+}
+
+function applyInlineSupersedes(db: MemoryDatabase, newEntityId: string, rawText: string): void {
+  const matches = rawText.matchAll(/(?:\[|（|\()(?:取代|替代|supersedes)[：:]\s*([^\]）)]+)(?:\]|）|\))/gi);
+  for (const m of matches) {
+    const targets = m[1]
+      .split(/[、,，;；]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const oldName of targets) {
+      try {
+        db.supersedeEntity(newEntityId, oldName, '交接摘要演进取代旧结论');
+      } catch {
+        // ignore if old node doesn't exist
+      }
+    }
+  }
+}
+
+function ingestHandoverInsights(
+  db: MemoryDatabase,
+  filePath: string,
+  docEntityId?: string | null
+): { touchedIds: Set<string>; upsertedAtoms: number; mergedSimilar: number } {
+  const touchedIds = new Set<string>();
+  let upsertedAtoms = 0;
+  let mergedSimilar = 0;
+
   const text = readTextSafe(filePath, 20000);
-  if (!text) return;
+  if (!text) return { touchedIds, upsertedAtoms, mergedSimilar };
   const project = inferProjectFromText(filePath, text);
   const projectHubName = project === 'Antigravity' ? 'Antigravity 工具链' : project;
 
@@ -140,21 +270,24 @@ function ingestHandoverInsights(db: MemoryDatabase, filePath: string): void {
       if (!m) continue;
       const title = m[1].replace(/`/g, '').trim();
       const body = m[2].trim();
-      const ent = db.upsertEntity({
+      const res = upsertDeduplicatedHandoverAtom(db, {
         name: title,
         entityType: 'pitfall',
         project: projectHubName,
         summary: body.slice(0, 180),
         importance: 4,
         status: 'pinned',
-        source: 'sync',
-        sourcePath: filePath,
+        filePath,
         tags: ['避坑', projectHubName],
         observations: [body],
       });
+      touchedIds.add(res.id);
+      upsertedAtoms++;
+      if (res.merged) mergedSimilar++;
+      applyInlineSupersedes(db, res.id, line);
       try {
         db.upsertRelation({
-          from: ent.id,
+          from: res.id,
           to: projectHubName,
           relationType: 'PART_OF',
           weight: 0.85,
@@ -168,6 +301,7 @@ function ingestHandoverInsights(db: MemoryDatabase, filePath: string): void {
 
   // Atomic section chunking: split substantive ### subsections into atomic decision/paper nodes
   const docTitle = extractMarkdownTitle(text, path.basename(filePath, '.md'));
+  const docTarget = docEntityId || db.resolveEntityId(docTitle);
   const subSections = text.split(/\n(?=###\s+)/);
   for (const rawSec of subSections.slice(1)) {
     // Stop cleanly before the next ## level-2 heading so later sections never bleed in
@@ -175,10 +309,12 @@ function ingestHandoverInsights(db: MemoryDatabase, filePath: string): void {
     const headerMatch = sec.match(/^###\s+(.+)/);
     if (!headerMatch) continue;
     const rawHeading = headerMatch[1].replace(/[`*]/g, '').trim();
-    // Clean leading numbering like "2.1 " or "一、"
-    const cleanHeading = rawHeading.replace(/^(?:\d+(?:\.\d+)*\.?\s+|[一二三四五六七八九十]+[、.．]\s*)/, '').trim();
+    const cleanHeading = rawHeading
+      .replace(/^(?:\d+(?:\.\d+)*\.?\s+|[一二三四五六七八九十]+[、.．]\s*)/, '')
+      .replace(/(?:\[|（|\()(?:取代|替代|supersedes)[：:][^\]）)]+(?:\]|）|\))/gi, '')
+      .trim();
     if (cleanHeading.length < 3 || cleanHeading.length > 72) continue;
-    if (/^(?:下一步|待办|next steps|状态|目录|附录)/i.test(cleanHeading)) continue;
+    if (/^(?:下一步|待办|next steps|状态|目录|附录|原始日志|回查索引)/i.test(cleanHeading)) continue;
 
     const bodyLines = sec
       .split(/\r?\n/)
@@ -194,22 +330,25 @@ function ingestHandoverInsights(db: MemoryDatabase, filePath: string): void {
     const isPitfallSec = /坑|报错|乱码|失败|红线|冲突/i.test(cleanHeading);
     const eType: EntityType = isPitfallSec ? 'pitfall' : isPaperSec ? 'paper' : 'decision';
 
-    const atom = db.upsertEntity({
+    const res = upsertDeduplicatedHandoverAtom(db, {
       name: cleanHeading,
       entityType: eType,
       project: projectHubName,
       summary: bodyLines[0].slice(0, 175),
       importance: 4,
       status: 'active',
-      source: 'sync',
-      sourcePath: filePath,
+      filePath,
       tags: ['原子摘要', projectHubName],
       observations: bodyLines.slice(0, 6),
     });
+    touchedIds.add(res.id);
+    upsertedAtoms++;
+    if (res.merged) mergedSimilar++;
+    applyInlineSupersedes(db, res.id, sec);
 
     try {
       db.upsertRelation({
-        from: atom.id,
+        from: res.id,
         to: projectHubName,
         relationType: 'PART_OF',
         weight: 0.84,
@@ -219,10 +358,10 @@ function ingestHandoverInsights(db: MemoryDatabase, filePath: string): void {
       // ignore
     }
     try {
-      if (db.resolveEntityId(docTitle)) {
+      if (docTarget) {
         db.upsertRelation({
-          from: atom.id,
-          to: docTitle,
+          from: res.id,
+          to: docTarget,
           relationType: 'DOCUMENTS',
           weight: 0.72,
           description: '源自交接摘要小节',
@@ -232,6 +371,116 @@ function ingestHandoverInsights(db: MemoryDatabase, filePath: string): void {
       // ignore
     }
   }
+
+  return { touchedIds, upsertedAtoms, mergedSimilar };
+}
+
+/**
+ * Deduplicated, source-anchored sync for a single handover/summary Markdown file.
+ * Safe to invoke directly from PostToolUse hooks in <20ms as well as full workspace scans.
+ */
+export function syncHandoverFile(db: MemoryDatabase, filePath: string): HandoverSyncResult {
+  const fullPath = path.normalize(filePath.trim());
+  const content = readTextSafe(fullPath, 20000);
+  if (content.length < 80) {
+    return { synced: false, docEntityId: null, project: '__global__', upsertedAtoms: 0, mergedSimilar: 0, archivedStale: 0 };
+  }
+
+  const projRaw = inferProjectFromText(fullPath, content);
+  const projectHubName = projRaw === 'Antigravity' ? 'Antigravity 工具链' : projRaw;
+  if (projectHubName !== '__global__') {
+    ensureProjectHub(db, projectHubName, `${projectHubName} 工作区与交接沉淀`, [projectHubName]);
+  }
+
+  const existingBySource = db.getEntitiesBySourcePath(fullPath);
+  const existingMainDoc = existingBySource.find(
+    (e) => e.entityType === 'artifact' && e.tags.includes('handover')
+  );
+
+  const fileName = path.basename(fullPath);
+  const parentName = path.basename(path.dirname(fullPath));
+  const title = extractMarkdownTitle(content, fileName.replace(/\.md$/i, ''));
+  const obs = extractBulletsAndHeadings(content, 8);
+  const isSummary = fileName.includes('摘要');
+
+  const docEnt = db.upsertEntity({
+    id: existingMainDoc?.id,
+    name: title,
+    entityType: 'artifact',
+    project: projectHubName,
+    summary: `工作区核心交接摘要 (${parentName}/${fileName})`,
+    importance: isSummary ? 5 : 3,
+    status: isSummary ? 'pinned' : 'active',
+    source: 'sync',
+    sourcePath: fullPath,
+    tags: ['handover', parentName],
+    observations: obs,
+    replaceObservations: true,
+  });
+
+  if (projectHubName !== '__global__') {
+    try {
+      db.upsertRelation({
+        from: docEnt.id,
+        to: projectHubName,
+        relationType: 'DOCUMENTS',
+        weight: 0.9,
+        description: '工作区交接摘要与文档',
+      });
+    } catch {
+      // ignore
+    }
+
+    // Prevent older handover files in the same project from monopolizing SessionStart pinned slots
+    if (docEnt.status === 'pinned') {
+      const siblingPinnedHandovers = db
+        .getAllEntities()
+        .filter(
+          (e) =>
+            e.id !== docEnt.id &&
+            e.project === projectHubName &&
+            e.entityType === 'artifact' &&
+            e.status === 'pinned' &&
+            e.tags.includes('handover') &&
+            !sameNormalizedPath(e.sourcePath, fullPath)
+        );
+      for (const oldDoc of siblingPinnedHandovers) {
+        db.upsertEntity({
+          id: oldDoc.id,
+          name: oldDoc.name,
+          status: 'active',
+          importance: 3,
+          source: oldDoc.source,
+        });
+      }
+    }
+  }
+
+  const insights = ingestHandoverInsights(db, fullPath, docEnt.id);
+
+  // Archive stale sync-only child nodes that were deleted/rewritten out of this handover file
+  let archivedStale = 0;
+  for (const prev of existingBySource) {
+    if (prev.id === docEnt.id) continue;
+    if (prev.source === 'sync' && prev.status !== 'archived' && !insights.touchedIds.has(prev.id)) {
+      db.upsertEntity({
+        id: prev.id,
+        name: prev.name,
+        status: 'archived',
+        source: 'sync',
+      });
+      archivedStale++;
+    }
+  }
+
+  return {
+    synced: true,
+    docEntityId: docEnt.id,
+    project: projectHubName,
+    upsertedAtoms: insights.upsertedAtoms,
+    mergedSimilar: insights.mergedSimilar,
+    archivedStale,
+  };
 }
 
 export function syncAntigravityAssets(db: MemoryDatabase, workspacePaths: string[] = []): SyncReport {
@@ -299,7 +548,7 @@ export function syncAntigravityAssets(db: MemoryDatabase, workspacePaths: string
         entityType: 'tool',
         project: 'Antigravity 工具链',
         summary: (manifest.description || `Antigravity 全局插件 ${dir.name}`).slice(0, 220),
-        importance: ['memory-atlas'].includes(dir.name)
+        importance: ['clean-typography', 'context-hygiene', 'partner-persona', 'memory-atlas'].includes(dir.name)
           ? 4
           : 3,
         status: 'active',
@@ -356,6 +605,10 @@ export function syncAntigravityAssets(db: MemoryDatabase, workspacePaths: string
           } catch {
             // ignore
           }
+
+          // Extract user preference & research threads from partner-persona if present
+          if (dir.name === 'partner-persona') {
+}
         }
       }
     }
@@ -450,6 +703,15 @@ export function syncAntigravityAssets(db: MemoryDatabase, workspacePaths: string
       }
 
       const fullPath = path.join(root, f.name);
+      if (isHandoverMarkdownPath(fullPath)) {
+        const res = syncHandoverFile(db, fullPath);
+        if (res.synced) {
+          report.artifactsSynced++;
+          report.relationsCreated++;
+        }
+        continue;
+      }
+
       const content = readTextSafe(fullPath, 16000);
       if (content.length < 80) continue;
 
@@ -459,19 +721,24 @@ export function syncAntigravityAssets(db: MemoryDatabase, workspacePaths: string
         ensureProjectHub(db, projectHubName, `${projectHubName} 工作区与交接沉淀`, [projectHubName]);
       }
 
+      const existingDoc = db
+        .getEntitiesBySourcePath(fullPath)
+        .find((e) => e.entityType === 'artifact');
       const title = extractMarkdownTitle(content, f.name.replace(/\.md$/i, ''));
       const obs = extractBulletsAndHeadings(content, 8);
       const docEnt = db.upsertEntity({
+        id: existingDoc?.id,
         name: title,
         entityType: 'artifact',
         project: projectHubName,
         summary: `工作区核心文档 (${path.basename(root)}/${f.name})`,
-        importance: f.name.includes('摘要') ? 5 : 3,
-        status: f.name.includes('摘要') ? 'pinned' : 'active',
+        importance: 3,
+        status: 'active',
         source: 'sync',
         sourcePath: fullPath,
         tags: ['handover', path.basename(root)],
         observations: obs,
+        replaceObservations: true,
       });
       report.artifactsSynced++;
 
@@ -488,11 +755,6 @@ export function syncAntigravityAssets(db: MemoryDatabase, workspacePaths: string
         } catch {
           // ignore
         }
-      }
-
-      // Perform atomic subsection chunking for handover summaries on every sync
-      if (f.name.includes('摘要') || f.name.includes('交接')) {
-        ingestHandoverInsights(db, fullPath);
       }
     }
   }

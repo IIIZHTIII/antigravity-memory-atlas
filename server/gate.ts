@@ -530,14 +530,14 @@ export async function testGateConnection(cfg: GateConfig): Promise<GateTestResul
     {
       entity: {
         id: 't0',
-        name: 'PostgreSQL 批量写入性能优化',
+        name: '数据库批量写入优化',
         entityType: 'decision',
-        project: '后端工程',
+        project: '示例后端项目',
         summary: 'executemany 每批 500 条提交显著降低锁竞争',
         importance: 5,
         status: 'pinned',
         source: 'manual',
-        tags: ['postgresql', 'database'],
+        tags: ['sqlite', 'perf'],
         accessCount: 1,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -573,7 +573,7 @@ export async function testGateConnection(cfg: GateConfig): Promise<GateTestResul
     },
   ];
 
-  const outcome = await gateRecallCandidates('PostgreSQL 批量插入太慢怎么调优？', fakeHits, cfg);
+  const outcome = await gateRecallCandidates('数据库批量插入太慢怎么调优？', fakeHits, cfg);
   const elapsedMs = Date.now() - t0;
 
   if (outcome.fallbackReason) {
@@ -601,7 +601,7 @@ export async function testGateConnection(cfg: GateConfig): Promise<GateTestResul
     keptIndices,
     scores: outcome.scores,
     summary: passedSmartCheck
-      ? `连通成功（${elapsedMs} ms）：精准放行「PostgreSQL 批量写入性能优化」、拦下无关排版干扰项${scoreNote}`
+      ? `连通成功（${elapsedMs} ms）：精准放行「数据库调优」、拦下无关排版干扰项${scoreNote}`
       : `连通成功（${elapsedMs} ms）：放行索引 [${keptIndices.join(', ')}]${scoreNote}`,
   };
 }

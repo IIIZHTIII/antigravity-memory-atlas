@@ -28,9 +28,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/codegen/code.js
+// node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/codegen/code.js"(exports) {
+  "node_modules/ajv/dist/compile/codegen/code.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.regexpCode = exports.getEsmExportName = exports.getProperty = exports.safeStringify = exports.stringify = exports.strConcat = exports.addCodeArg = exports.str = exports._ = exports.nil = exports._Code = exports.Name = exports.IDENTIFIER = exports._CodeOrName = void 0;
@@ -182,9 +182,9 @@ var require_code = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/codegen/scope.js
+// node_modules/ajv/dist/compile/codegen/scope.js
 var require_scope = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/codegen/scope.js"(exports) {
+  "node_modules/ajv/dist/compile/codegen/scope.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.ValueScope = exports.ValueScopeName = exports.Scope = exports.varKinds = exports.UsedValueState = void 0;
@@ -327,9 +327,9 @@ var require_scope = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/codegen/index.js
+// node_modules/ajv/dist/compile/codegen/index.js
 var require_codegen = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/codegen/index.js"(exports) {
+  "node_modules/ajv/dist/compile/codegen/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.or = exports.and = exports.not = exports.CodeGen = exports.operators = exports.varKinds = exports.ValueScopeName = exports.ValueScope = exports.Scope = exports.Name = exports.regexpCode = exports.stringify = exports.getProperty = exports.nil = exports.strConcat = exports.str = exports._ = void 0;
@@ -1047,9 +1047,9 @@ var require_codegen = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/util.js
+// node_modules/ajv/dist/compile/util.js
 var require_util = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/util.js"(exports) {
+  "node_modules/ajv/dist/compile/util.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.checkStrictMode = exports.getErrorPath = exports.Type = exports.useFunc = exports.setEvaluated = exports.evaluatedPropsToName = exports.mergeEvaluated = exports.eachItem = exports.unescapeJsonPointer = exports.escapeJsonPointer = exports.escapeFragment = exports.unescapeFragment = exports.schemaRefOrVal = exports.schemaHasRulesButRef = exports.schemaHasRules = exports.checkUnknownRules = exports.alwaysValidSchema = exports.toHash = void 0;
@@ -1214,9 +1214,9 @@ var require_util = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/names.js
+// node_modules/ajv/dist/compile/names.js
 var require_names = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/names.js"(exports) {
+  "node_modules/ajv/dist/compile/names.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -1253,9 +1253,9 @@ var require_names = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/errors.js
+// node_modules/ajv/dist/compile/errors.js
 var require_errors = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/errors.js"(exports) {
+  "node_modules/ajv/dist/compile/errors.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.extendErrors = exports.resetErrorsCount = exports.reportExtraError = exports.reportError = exports.keyword$DataError = exports.keywordError = void 0;
@@ -1375,9 +1375,9 @@ var require_errors = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/validate/boolSchema.js
+// node_modules/ajv/dist/compile/validate/boolSchema.js
 var require_boolSchema = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/validate/boolSchema.js"(exports) {
+  "node_modules/ajv/dist/compile/validate/boolSchema.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.boolOrEmptySchema = exports.topBoolOrEmptySchema = void 0;
@@ -1426,9 +1426,9 @@ var require_boolSchema = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/rules.js
+// node_modules/ajv/dist/compile/rules.js
 var require_rules = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/rules.js"(exports) {
+  "node_modules/ajv/dist/compile/rules.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.getRules = exports.isJSONType = void 0;
@@ -1457,9 +1457,9 @@ var require_rules = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/validate/applicability.js
+// node_modules/ajv/dist/compile/validate/applicability.js
 var require_applicability = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/validate/applicability.js"(exports) {
+  "node_modules/ajv/dist/compile/validate/applicability.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.shouldUseRule = exports.shouldUseGroup = exports.schemaHasRulesForType = void 0;
@@ -1480,9 +1480,9 @@ var require_applicability = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/validate/dataType.js
+// node_modules/ajv/dist/compile/validate/dataType.js
 var require_dataType = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/validate/dataType.js"(exports) {
+  "node_modules/ajv/dist/compile/validate/dataType.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.reportTypeError = exports.checkDataTypes = exports.checkDataType = exports.coerceAndCheckDataType = exports.getJSONTypes = exports.getSchemaTypes = exports.DataType = void 0;
@@ -1664,9 +1664,9 @@ var require_dataType = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/validate/defaults.js
+// node_modules/ajv/dist/compile/validate/defaults.js
 var require_defaults = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/validate/defaults.js"(exports) {
+  "node_modules/ajv/dist/compile/validate/defaults.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.assignDefaults = void 0;
@@ -1701,9 +1701,9 @@ var require_defaults = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/code.js
+// node_modules/ajv/dist/vocabularies/code.js
 var require_code2 = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/code.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/code.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.validateUnion = exports.validateArray = exports.usePattern = exports.callValidateCode = exports.schemaProperties = exports.allSchemaProperties = exports.noPropertyInData = exports.propertyInData = exports.isOwnProperty = exports.hasPropFunc = exports.reportMissingProp = exports.checkMissingProp = exports.checkReportMissingProp = void 0;
@@ -1834,9 +1834,9 @@ var require_code2 = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/validate/keyword.js
+// node_modules/ajv/dist/compile/validate/keyword.js
 var require_keyword = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/validate/keyword.js"(exports) {
+  "node_modules/ajv/dist/compile/validate/keyword.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.validateKeywordUsage = exports.validSchemaType = exports.funcKeywordCode = exports.macroKeywordCode = void 0;
@@ -1952,9 +1952,9 @@ var require_keyword = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/validate/subschema.js
+// node_modules/ajv/dist/compile/validate/subschema.js
 var require_subschema = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/validate/subschema.js"(exports) {
+  "node_modules/ajv/dist/compile/validate/subschema.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.extendSubschemaMode = exports.extendSubschemaData = exports.getSubschema = void 0;
@@ -2035,9 +2035,9 @@ var require_subschema = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/fast-deep-equal/index.js
+// node_modules/fast-deep-equal/index.js
 var require_fast_deep_equal = __commonJS({
-  "../../memory-atlas/node_modules/fast-deep-equal/index.js"(exports, module) {
+  "node_modules/fast-deep-equal/index.js"(exports, module) {
     "use strict";
     module.exports = function equal(a, b) {
       if (a === b) return true;
@@ -2070,9 +2070,9 @@ var require_fast_deep_equal = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/json-schema-traverse/index.js
+// node_modules/json-schema-traverse/index.js
 var require_json_schema_traverse = __commonJS({
-  "../../memory-atlas/node_modules/json-schema-traverse/index.js"(exports, module) {
+  "node_modules/json-schema-traverse/index.js"(exports, module) {
     "use strict";
     var traverse = module.exports = function(schema, opts, cb) {
       if (typeof opts == "function") {
@@ -2158,9 +2158,9 @@ var require_json_schema_traverse = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/resolve.js
+// node_modules/ajv/dist/compile/resolve.js
 var require_resolve = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/resolve.js"(exports) {
+  "node_modules/ajv/dist/compile/resolve.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.getSchemaRefs = exports.resolveUrl = exports.normalizeId = exports._getFullPath = exports.getFullPath = exports.inlineRef = void 0;
@@ -2314,9 +2314,9 @@ var require_resolve = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/validate/index.js
+// node_modules/ajv/dist/compile/validate/index.js
 var require_validate = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/validate/index.js"(exports) {
+  "node_modules/ajv/dist/compile/validate/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.getData = exports.KeywordCxt = exports.validateFunctionCode = void 0;
@@ -2822,9 +2822,9 @@ var require_validate = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/runtime/validation_error.js
+// node_modules/ajv/dist/runtime/validation_error.js
 var require_validation_error = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/runtime/validation_error.js"(exports) {
+  "node_modules/ajv/dist/runtime/validation_error.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var ValidationError = class extends Error {
@@ -2838,9 +2838,9 @@ var require_validation_error = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/ref_error.js
+// node_modules/ajv/dist/compile/ref_error.js
 var require_ref_error = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/ref_error.js"(exports) {
+  "node_modules/ajv/dist/compile/ref_error.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var resolve_1 = require_resolve();
@@ -2855,9 +2855,9 @@ var require_ref_error = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/compile/index.js
+// node_modules/ajv/dist/compile/index.js
 var require_compile = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/compile/index.js"(exports) {
+  "node_modules/ajv/dist/compile/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.resolveSchema = exports.getCompilingSchema = exports.resolveRef = exports.compileSchema = exports.SchemaEnv = void 0;
@@ -3079,9 +3079,9 @@ var require_compile = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/refs/data.json
+// node_modules/ajv/dist/refs/data.json
 var require_data = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/refs/data.json"(exports, module) {
+  "node_modules/ajv/dist/refs/data.json"(exports, module) {
     module.exports = {
       $id: "https://raw.githubusercontent.com/ajv-validator/ajv/master/lib/refs/data.json#",
       description: "Meta-schema for $data reference (JSON AnySchema extension proposal)",
@@ -3098,9 +3098,9 @@ var require_data = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/fast-uri/lib/utils.js
+// node_modules/fast-uri/lib/utils.js
 var require_utils = __commonJS({
-  "../../memory-atlas/node_modules/fast-uri/lib/utils.js"(exports, module) {
+  "node_modules/fast-uri/lib/utils.js"(exports, module) {
     "use strict";
     var isUUID = RegExp.prototype.test.bind(/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu);
     var isIPv4 = RegExp.prototype.test.bind(/^(?:(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]\d|\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]\d|\d)$/u);
@@ -3632,9 +3632,9 @@ var require_utils = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/fast-uri/lib/schemes.js
+// node_modules/fast-uri/lib/schemes.js
 var require_schemes = __commonJS({
-  "../../memory-atlas/node_modules/fast-uri/lib/schemes.js"(exports, module) {
+  "node_modules/fast-uri/lib/schemes.js"(exports, module) {
     "use strict";
     var { isUUID } = require_utils();
     var URN_REG = /^([\da-z][\d\-a-z]{0,31}):((?:[\w!$'()*+,\-./:;=@]|%[\da-f]{2})+)$/iu;
@@ -3843,9 +3843,9 @@ var require_schemes = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/fast-uri/index.js
+// node_modules/fast-uri/index.js
 var require_fast_uri = __commonJS({
-  "../../memory-atlas/node_modules/fast-uri/index.js"(exports, module) {
+  "node_modules/fast-uri/index.js"(exports, module) {
     "use strict";
     var { normalizeIPv6, removeDotSegments, removeDotSegmentsRelative, recomposeAuthority, normalizePercentEncoding, normalizePathEncoding, serializePathEncoding, normalizeQueryFragmentEncoding, encodeQuery, encodeFragment, reescapeHostDelimiters, isIPv4, nonSimpleDomain } = require_utils();
     var { SCHEMES, getSchemeHandler } = require_schemes();
@@ -4273,9 +4273,9 @@ var require_fast_uri = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/runtime/uri.js
+// node_modules/ajv/dist/runtime/uri.js
 var require_uri = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/runtime/uri.js"(exports) {
+  "node_modules/ajv/dist/runtime/uri.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var uri = require_fast_uri();
@@ -4284,9 +4284,9 @@ var require_uri = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/core.js
+// node_modules/ajv/dist/core.js
 var require_core = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/core.js"(exports) {
+  "node_modules/ajv/dist/core.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.CodeGen = exports.Name = exports.nil = exports.stringify = exports.str = exports._ = exports.KeywordCxt = void 0;
@@ -4895,9 +4895,9 @@ var require_core = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/core/id.js
+// node_modules/ajv/dist/vocabularies/core/id.js
 var require_id = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/core/id.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/core/id.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var def = {
@@ -4910,9 +4910,9 @@ var require_id = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/core/ref.js
+// node_modules/ajv/dist/vocabularies/core/ref.js
 var require_ref = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/core/ref.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/core/ref.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.callRef = exports.getValidate = void 0;
@@ -5032,9 +5032,9 @@ var require_ref = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/core/index.js
+// node_modules/ajv/dist/vocabularies/core/index.js
 var require_core2 = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/core/index.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/core/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var id_1 = require_id();
@@ -5053,9 +5053,9 @@ var require_core2 = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/limitNumber.js
+// node_modules/ajv/dist/vocabularies/validation/limitNumber.js
 var require_limitNumber = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/limitNumber.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/validation/limitNumber.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -5085,9 +5085,9 @@ var require_limitNumber = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/multipleOf.js
+// node_modules/ajv/dist/vocabularies/validation/multipleOf.js
 var require_multipleOf = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/multipleOf.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/validation/multipleOf.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -5113,9 +5113,9 @@ var require_multipleOf = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/runtime/ucs2length.js
+// node_modules/ajv/dist/runtime/ucs2length.js
 var require_ucs2length = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/runtime/ucs2length.js"(exports) {
+  "node_modules/ajv/dist/runtime/ucs2length.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     function ucs2length(str) {
@@ -5139,9 +5139,9 @@ var require_ucs2length = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/limitLength.js
+// node_modules/ajv/dist/vocabularies/validation/limitLength.js
 var require_limitLength = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/limitLength.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/validation/limitLength.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -5171,9 +5171,9 @@ var require_limitLength = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/pattern.js
+// node_modules/ajv/dist/vocabularies/validation/pattern.js
 var require_pattern = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/pattern.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/validation/pattern.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var code_1 = require_code2();
@@ -5208,9 +5208,9 @@ var require_pattern = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/limitProperties.js
+// node_modules/ajv/dist/vocabularies/validation/limitProperties.js
 var require_limitProperties = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/limitProperties.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/validation/limitProperties.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -5237,9 +5237,9 @@ var require_limitProperties = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/required.js
+// node_modules/ajv/dist/vocabularies/validation/required.js
 var require_required = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/required.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/validation/required.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var code_1 = require_code2();
@@ -5319,9 +5319,9 @@ var require_required = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/limitItems.js
+// node_modules/ajv/dist/vocabularies/validation/limitItems.js
 var require_limitItems = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/limitItems.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/validation/limitItems.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -5348,9 +5348,9 @@ var require_limitItems = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/runtime/equal.js
+// node_modules/ajv/dist/runtime/equal.js
 var require_equal = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/runtime/equal.js"(exports) {
+  "node_modules/ajv/dist/runtime/equal.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var equal = require_fast_deep_equal();
@@ -5359,9 +5359,9 @@ var require_equal = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/uniqueItems.js
+// node_modules/ajv/dist/vocabularies/validation/uniqueItems.js
 var require_uniqueItems = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/uniqueItems.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/validation/uniqueItems.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var dataType_1 = require_dataType();
@@ -5426,9 +5426,9 @@ var require_uniqueItems = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/const.js
+// node_modules/ajv/dist/vocabularies/validation/const.js
 var require_const = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/const.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/validation/const.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -5455,9 +5455,9 @@ var require_const = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/enum.js
+// node_modules/ajv/dist/vocabularies/validation/enum.js
 var require_enum = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/enum.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/validation/enum.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -5504,9 +5504,9 @@ var require_enum = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/index.js
+// node_modules/ajv/dist/vocabularies/validation/index.js
 var require_validation = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/validation/index.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/validation/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var limitNumber_1 = require_limitNumber();
@@ -5542,9 +5542,9 @@ var require_validation = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/additionalItems.js
+// node_modules/ajv/dist/vocabularies/applicator/additionalItems.js
 var require_additionalItems = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/additionalItems.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/additionalItems.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.validateAdditionalItems = void 0;
@@ -5595,9 +5595,9 @@ var require_additionalItems = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/items.js
+// node_modules/ajv/dist/vocabularies/applicator/items.js
 var require_items = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/items.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/items.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.validateTuple = void 0;
@@ -5652,9 +5652,9 @@ var require_items = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/prefixItems.js
+// node_modules/ajv/dist/vocabularies/applicator/prefixItems.js
 var require_prefixItems = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/prefixItems.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/prefixItems.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var items_1 = require_items();
@@ -5669,9 +5669,9 @@ var require_prefixItems = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/items2020.js
+// node_modules/ajv/dist/vocabularies/applicator/items2020.js
 var require_items2020 = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/items2020.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/items2020.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -5704,9 +5704,9 @@ var require_items2020 = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/contains.js
+// node_modules/ajv/dist/vocabularies/applicator/contains.js
 var require_contains = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/contains.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/contains.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -5798,9 +5798,9 @@ var require_contains = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/dependencies.js
+// node_modules/ajv/dist/vocabularies/applicator/dependencies.js
 var require_dependencies = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/dependencies.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/dependencies.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.validateSchemaDeps = exports.validatePropertyDeps = exports.error = void 0;
@@ -5892,9 +5892,9 @@ var require_dependencies = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/propertyNames.js
+// node_modules/ajv/dist/vocabularies/applicator/propertyNames.js
 var require_propertyNames = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/propertyNames.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/propertyNames.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -5935,9 +5935,9 @@ var require_propertyNames = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/additionalProperties.js
+// node_modules/ajv/dist/vocabularies/applicator/additionalProperties.js
 var require_additionalProperties = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/additionalProperties.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/additionalProperties.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var code_1 = require_code2();
@@ -6041,9 +6041,9 @@ var require_additionalProperties = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/properties.js
+// node_modules/ajv/dist/vocabularies/applicator/properties.js
 var require_properties = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/properties.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/properties.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var validate_1 = require_validate();
@@ -6099,9 +6099,9 @@ var require_properties = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/patternProperties.js
+// node_modules/ajv/dist/vocabularies/applicator/patternProperties.js
 var require_patternProperties = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/patternProperties.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/patternProperties.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var code_1 = require_code2();
@@ -6173,9 +6173,9 @@ var require_patternProperties = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/not.js
+// node_modules/ajv/dist/vocabularies/applicator/not.js
 var require_not = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/not.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/not.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var util_1 = require_util();
@@ -6204,9 +6204,9 @@ var require_not = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/anyOf.js
+// node_modules/ajv/dist/vocabularies/applicator/anyOf.js
 var require_anyOf = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/anyOf.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/anyOf.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var code_1 = require_code2();
@@ -6221,9 +6221,9 @@ var require_anyOf = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/oneOf.js
+// node_modules/ajv/dist/vocabularies/applicator/oneOf.js
 var require_oneOf = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/oneOf.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/oneOf.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6279,9 +6279,9 @@ var require_oneOf = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/allOf.js
+// node_modules/ajv/dist/vocabularies/applicator/allOf.js
 var require_allOf = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/allOf.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/allOf.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var util_1 = require_util();
@@ -6306,9 +6306,9 @@ var require_allOf = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/if.js
+// node_modules/ajv/dist/vocabularies/applicator/if.js
 var require_if = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/if.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/if.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6375,9 +6375,9 @@ var require_if = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/thenElse.js
+// node_modules/ajv/dist/vocabularies/applicator/thenElse.js
 var require_thenElse = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/thenElse.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/thenElse.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var util_1 = require_util();
@@ -6393,9 +6393,9 @@ var require_thenElse = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/index.js
+// node_modules/ajv/dist/vocabularies/applicator/index.js
 var require_applicator = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/applicator/index.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/applicator/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var additionalItems_1 = require_additionalItems();
@@ -6441,9 +6441,9 @@ var require_applicator = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/format/format.js
+// node_modules/ajv/dist/vocabularies/format/format.js
 var require_format = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/format/format.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/format/format.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6531,9 +6531,9 @@ var require_format = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/format/index.js
+// node_modules/ajv/dist/vocabularies/format/index.js
 var require_format2 = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/format/index.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/format/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var format_1 = require_format();
@@ -6542,9 +6542,9 @@ var require_format2 = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/metadata.js
+// node_modules/ajv/dist/vocabularies/metadata.js
 var require_metadata = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/metadata.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/metadata.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.contentVocabulary = exports.metadataVocabulary = void 0;
@@ -6565,9 +6565,9 @@ var require_metadata = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/draft7.js
+// node_modules/ajv/dist/vocabularies/draft7.js
 var require_draft7 = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/draft7.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/draft7.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var core_1 = require_core2();
@@ -6587,9 +6587,9 @@ var require_draft7 = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/discriminator/types.js
+// node_modules/ajv/dist/vocabularies/discriminator/types.js
 var require_types = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/discriminator/types.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/discriminator/types.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.DiscrError = void 0;
@@ -6601,9 +6601,9 @@ var require_types = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/vocabularies/discriminator/index.js
+// node_modules/ajv/dist/vocabularies/discriminator/index.js
 var require_discriminator = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/vocabularies/discriminator/index.js"(exports) {
+  "node_modules/ajv/dist/vocabularies/discriminator/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var codegen_1 = require_codegen();
@@ -6706,9 +6706,9 @@ var require_discriminator = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/refs/json-schema-draft-07.json
+// node_modules/ajv/dist/refs/json-schema-draft-07.json
 var require_json_schema_draft_07 = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/refs/json-schema-draft-07.json"(exports, module) {
+  "node_modules/ajv/dist/refs/json-schema-draft-07.json"(exports, module) {
     module.exports = {
       $schema: "http://json-schema.org/draft-07/schema#",
       $id: "http://json-schema.org/draft-07/schema#",
@@ -6863,9 +6863,9 @@ var require_json_schema_draft_07 = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv/dist/ajv.js
+// node_modules/ajv/dist/ajv.js
 var require_ajv = __commonJS({
-  "../../memory-atlas/node_modules/ajv/dist/ajv.js"(exports, module) {
+  "node_modules/ajv/dist/ajv.js"(exports, module) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.MissingRefError = exports.ValidationError = exports.CodeGen = exports.Name = exports.nil = exports.stringify = exports.str = exports._ = exports.KeywordCxt = exports.Ajv = void 0;
@@ -6933,9 +6933,9 @@ var require_ajv = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv-formats/dist/formats.js
+// node_modules/ajv-formats/dist/formats.js
 var require_formats = __commonJS({
-  "../../memory-atlas/node_modules/ajv-formats/dist/formats.js"(exports) {
+  "node_modules/ajv-formats/dist/formats.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.formatNames = exports.fastFormats = exports.fullFormats = void 0;
@@ -7136,9 +7136,9 @@ var require_formats = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv-formats/dist/limit.js
+// node_modules/ajv-formats/dist/limit.js
 var require_limit = __commonJS({
-  "../../memory-atlas/node_modules/ajv-formats/dist/limit.js"(exports) {
+  "node_modules/ajv-formats/dist/limit.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.formatLimitDefinition = void 0;
@@ -7208,9 +7208,9 @@ var require_limit = __commonJS({
   }
 });
 
-// ../../memory-atlas/node_modules/ajv-formats/dist/index.js
+// node_modules/ajv-formats/dist/index.js
 var require_dist = __commonJS({
-  "../../memory-atlas/node_modules/ajv-formats/dist/index.js"(exports, module) {
+  "node_modules/ajv-formats/dist/index.js"(exports, module) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
     var formats_1 = require_formats();
@@ -7257,7 +7257,7 @@ import os2 from "node:os";
 import path4 from "node:path";
 import { fileURLToPath } from "node:url";
 
-// ../../memory-atlas/node_modules/zod/v4/core/core.js
+// node_modules/zod/v4/core/core.js
 var NEVER = Object.freeze({
   status: "aborted"
 });
@@ -7317,7 +7317,7 @@ function config(newConfig) {
   return globalConfig;
 }
 
-// ../../memory-atlas/node_modules/zod/v4/core/util.js
+// node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -7838,7 +7838,7 @@ var Class = class {
   }
 };
 
-// ../../memory-atlas/node_modules/zod/v4/core/errors.js
+// node_modules/zod/v4/core/errors.js
 var initializer = (inst, def) => {
   inst.name = "$ZodError";
   Object.defineProperty(inst, "_zod", {
@@ -7913,7 +7913,7 @@ function formatError(error2, _mapper) {
   return fieldErrors;
 }
 
-// ../../memory-atlas/node_modules/zod/v4/core/parse.js
+// node_modules/zod/v4/core/parse.js
 var _parse = (_Err) => (schema, value, _ctx, _params) => {
   const ctx = _ctx ? Object.assign(_ctx, { async: false }) : { async: false };
   const result = schema._zod.run({ value, issues: [] }, ctx);
@@ -7963,7 +7963,7 @@ var _safeParseAsync = (_Err) => async (schema, value, _ctx) => {
 };
 var safeParseAsync = /* @__PURE__ */ _safeParseAsync($ZodRealError);
 
-// ../../memory-atlas/node_modules/zod/v4/core/regexes.js
+// node_modules/zod/v4/core/regexes.js
 var cuid = /^[cC][^\s-]{8,}$/;
 var cuid2 = /^[0-9a-z]+$/;
 var ulid = /^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}$/;
@@ -8021,7 +8021,7 @@ var _null = /null/i;
 var lowercase = /^[^A-Z]*$/;
 var uppercase = /^[^a-z]*$/;
 
-// ../../memory-atlas/node_modules/zod/v4/core/checks.js
+// node_modules/zod/v4/core/checks.js
 var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   var _a;
   inst._zod ?? (inst._zod = {});
@@ -8406,7 +8406,7 @@ var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (ins
   };
 });
 
-// ../../memory-atlas/node_modules/zod/v4/core/doc.js
+// node_modules/zod/v4/core/doc.js
 var Doc = class {
   constructor(args = []) {
     this.content = [];
@@ -8442,14 +8442,14 @@ var Doc = class {
   }
 };
 
-// ../../memory-atlas/node_modules/zod/v4/core/versions.js
+// node_modules/zod/v4/core/versions.js
 var version = {
   major: 4,
   minor: 0,
   patch: 0
 };
 
-// ../../memory-atlas/node_modules/zod/v4/core/schemas.js
+// node_modules/zod/v4/core/schemas.js
 var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   var _a;
   inst ?? (inst = {});
@@ -9687,7 +9687,7 @@ function handleRefineResult(result, payload, input, inst) {
   }
 }
 
-// ../../memory-atlas/node_modules/zod/v4/locales/en.js
+// node_modules/zod/v4/locales/en.js
 var parsedType = (data) => {
   const t = typeof data;
   switch (t) {
@@ -9805,7 +9805,7 @@ function en_default() {
   };
 }
 
-// ../../memory-atlas/node_modules/zod/v4/core/registries.js
+// node_modules/zod/v4/core/registries.js
 var $output = Symbol("ZodOutput");
 var $input = Symbol("ZodInput");
 var $ZodRegistry = class {
@@ -9855,7 +9855,7 @@ function registry() {
 }
 var globalRegistry = /* @__PURE__ */ registry();
 
-// ../../memory-atlas/node_modules/zod/v4/core/api.js
+// node_modules/zod/v4/core/api.js
 function _string(Class2, params) {
   return new Class2({
     type: "string",
@@ -10294,7 +10294,7 @@ function _refine(Class2, fn, _params) {
   return schema;
 }
 
-// ../../memory-atlas/node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-compat.js
+// node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-compat.js
 function isZ4Schema(s) {
   const schema = s;
   return !!schema._zod;
@@ -10357,7 +10357,7 @@ function getLiteralValue(schema) {
   return void 0;
 }
 
-// ../../memory-atlas/node_modules/zod/v4/classic/iso.js
+// node_modules/zod/v4/classic/iso.js
 var iso_exports = {};
 __export(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -10398,7 +10398,7 @@ function duration2(params) {
   return _isoDuration(ZodISODuration, params);
 }
 
-// ../../memory-atlas/node_modules/zod/v4/classic/errors.js
+// node_modules/zod/v4/classic/errors.js
 var initializer2 = (inst, issues) => {
   $ZodError.init(inst, issues);
   inst.name = "ZodError";
@@ -10432,13 +10432,13 @@ var ZodRealError = $constructor("ZodError", initializer2, {
   Parent: Error
 });
 
-// ../../memory-atlas/node_modules/zod/v4/classic/parse.js
+// node_modules/zod/v4/classic/parse.js
 var parse2 = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync2 = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse3 = /* @__PURE__ */ _safeParse(ZodRealError);
 var safeParseAsync2 = /* @__PURE__ */ _safeParseAsync(ZodRealError);
 
-// ../../memory-atlas/node_modules/zod/v4/classic/schemas.js
+// node_modules/zod/v4/classic/schemas.js
 var ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
   $ZodType.init(inst, def);
   inst.def = def;
@@ -11049,10 +11049,10 @@ function preprocess(fn, schema) {
   return pipe(transform(fn), schema);
 }
 
-// ../../memory-atlas/node_modules/zod/v4/classic/external.js
+// node_modules/zod/v4/classic/external.js
 config(en_default());
 
-// ../../memory-atlas/node_modules/@modelcontextprotocol/sdk/dist/esm/types.js
+// node_modules/@modelcontextprotocol/sdk/dist/esm/types.js
 var LATEST_PROTOCOL_VERSION = "2025-11-25";
 var SUPPORTED_PROTOCOL_VERSIONS = [LATEST_PROTOCOL_VERSION, "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
 var RELATED_TASK_META_KEY = "io.modelcontextprotocol/related-task";
@@ -12571,18 +12571,18 @@ var UrlElicitationRequiredError = class extends McpError {
   }
 };
 
-// ../../memory-atlas/node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/interfaces.js
+// node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/interfaces.js
 function isTerminal(status) {
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
-// ../../memory-atlas/node_modules/zod-to-json-schema/dist/esm/Options.js
+// node_modules/zod-to-json-schema/dist/esm/Options.js
 var ignoreOverride = Symbol("Let zodToJsonSchema decide on which parser to use");
 
-// ../../memory-atlas/node_modules/zod-to-json-schema/dist/esm/parsers/string.js
+// node_modules/zod-to-json-schema/dist/esm/parsers/string.js
 var ALPHA_NUMERIC = new Set("ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvxyz0123456789");
 
-// ../../memory-atlas/node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-json-schema-compat.js
+// node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-json-schema-compat.js
 function getMethodLiteral(schema) {
   const shape = getObjectShape(schema);
   const methodSchema = shape?.method;
@@ -12603,7 +12603,7 @@ function parseWithCompat(schema, data) {
   return result.data;
 }
 
-// ../../memory-atlas/node_modules/@modelcontextprotocol/sdk/dist/esm/shared/protocol.js
+// node_modules/@modelcontextprotocol/sdk/dist/esm/shared/protocol.js
 var DEFAULT_REQUEST_TIMEOUT_MSEC = 6e4;
 var Protocol = class {
   constructor(_options) {
@@ -13580,7 +13580,7 @@ function mergeCapabilities(base, additional) {
   return result;
 }
 
-// ../../memory-atlas/node_modules/@modelcontextprotocol/sdk/dist/esm/validation/ajv-provider.js
+// node_modules/@modelcontextprotocol/sdk/dist/esm/validation/ajv-provider.js
 var import_ajv = __toESM(require_ajv(), 1);
 var import_ajv_formats = __toESM(require_dist(), 1);
 function createDefaultAjvInstance() {
@@ -13648,7 +13648,7 @@ var AjvJsonSchemaValidator = class {
   }
 };
 
-// ../../memory-atlas/node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/server.js
+// node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/server.js
 var ExperimentalServerTasks = class {
   constructor(_server) {
     this._server = _server;
@@ -13861,7 +13861,7 @@ var ExperimentalServerTasks = class {
   }
 };
 
-// ../../memory-atlas/node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/helpers.js
+// node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/helpers.js
 function assertToolsCallTaskCapability(requests, method, entityName) {
   if (!requests) {
     throw new Error(`${entityName} does not support task creation (required for ${method})`);
@@ -13896,7 +13896,7 @@ function assertClientRequestTaskCapability(requests, method, entityName) {
   }
 }
 
-// ../../memory-atlas/node_modules/@modelcontextprotocol/sdk/dist/esm/server/index.js
+// node_modules/@modelcontextprotocol/sdk/dist/esm/server/index.js
 var Server = class extends Protocol {
   /**
    * Initializes this server with the given name and version information.
@@ -14267,10 +14267,10 @@ var Server = class extends Protocol {
   }
 };
 
-// ../../memory-atlas/node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
+// node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
 import process2 from "node:process";
 
-// ../../memory-atlas/node_modules/@modelcontextprotocol/sdk/dist/esm/shared/stdio.js
+// node_modules/@modelcontextprotocol/sdk/dist/esm/shared/stdio.js
 var STDIO_DEFAULT_MAX_BUFFER_SIZE = 10 * 1024 * 1024;
 var ReadBuffer = class {
   constructor(options) {
@@ -14307,7 +14307,7 @@ function serializeMessage(message) {
   return JSON.stringify(message) + "\n";
 }
 
-// ../../memory-atlas/node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
+// node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
 var StdioServerTransport = class {
   constructor(_stdin = process2.stdin, _stdout = process2.stdout, options) {
     this._stdin = _stdin;
@@ -14785,20 +14785,43 @@ var MemoryDatabase = class {
       observations
     };
   }
+  getEntitiesBySourcePath(sourcePath) {
+    const norm = path.normalize(sourcePath.trim());
+    if (!norm) return [];
+    const targetKey = process.platform === "win32" ? norm.toLowerCase() : norm;
+    const rows = this.db.prepare("SELECT * FROM entities WHERE source_path IS NOT NULL").all();
+    const matched = [];
+    for (const r of rows) {
+      const sp = path.normalize(String(r.source_path || ""));
+      const key = process.platform === "win32" ? sp.toLowerCase() : sp;
+      if (key === targetKey) {
+        matched.push(this.hydrateEntity(r));
+      }
+    }
+    return matched;
+  }
   upsertEntity(input) {
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const cleanName = input.name.trim();
     if (!cleanName) throw new Error("Entity name is required");
+    const byName = this.getEntityByName(cleanName);
     let existing = null;
-    if (input.id) existing = this.getEntityById(input.id);
-    if (!existing) existing = this.getEntityByName(cleanName);
+    if (input.id) {
+      existing = this.getEntityById(input.id);
+      if (existing && byName && byName.id !== existing.id) {
+        this.mergeEntities(byName.id, existing.id);
+        existing = this.getEntityById(byName.id);
+      }
+    }
+    if (!existing) existing = byName;
     const entityType = input.entityType ? normalizeEntityType(input.entityType) : existing?.entityType ?? "concept";
     const project = (input.project ?? existing?.project ?? "__global__").trim() || "__global__";
     const summary = input.summary !== void 0 ? input.summary.trim() : existing?.summary ?? "";
     const importance = Math.max(1, Math.min(5, Math.round(input.importance ?? existing?.importance ?? 3)));
     const status = input.status ?? existing?.status ?? "active";
     const source = input.source ?? existing?.source ?? "agent";
-    const sourcePath = input.sourcePath !== void 0 ? input.sourcePath : existing?.sourcePath ?? null;
+    const rawSourcePath = input.sourcePath !== void 0 ? input.sourcePath : existing?.sourcePath ?? null;
+    const sourcePath = rawSourcePath ? path.normalize(rawSourcePath) : null;
     const mergedTags = input.tags ? Array.from(new Set(input.tags.map((t) => t.trim()).filter(Boolean))) : existing?.tags ?? [];
     let entityId;
     if (existing) {
@@ -14846,18 +14869,23 @@ var MemoryDatabase = class {
       );
       this.logActivity("create_entity", entityId, cleanName, `\u65B0\u5EFA\u8BB0\u5FC6\u8282\u70B9 [${entityType}]`, now);
     }
-    if (input.observations && input.observations.length > 0) {
-      const existingObs = new Set(
-        this.db.prepare("SELECT content FROM observations WHERE entity_id = ?").all(entityId).map((r) => r.content.trim())
-      );
-      const insertObs = this.db.prepare(
-        "INSERT INTO observations (id, entity_id, content, category, created_at) VALUES (?, ?, ?, ?, ?)"
-      );
-      for (const obs of input.observations) {
-        const text = obs.trim();
-        if (!text || existingObs.has(text)) continue;
-        insertObs.run(makeId("obs"), entityId, text, "general", now);
-        existingObs.add(text);
+    if (input.observations) {
+      if (input.replaceObservations) {
+        this.db.prepare("DELETE FROM observations WHERE entity_id = ?").run(entityId);
+      }
+      if (input.observations.length > 0) {
+        const existingObs = new Set(
+          this.db.prepare("SELECT content FROM observations WHERE entity_id = ?").all(entityId).map((r) => r.content.trim())
+        );
+        const insertObs = this.db.prepare(
+          "INSERT INTO observations (id, entity_id, content, category, created_at) VALUES (?, ?, ?, ?, ?)"
+        );
+        for (const obs of input.observations) {
+          const text = obs.trim();
+          if (!text || existingObs.has(text)) continue;
+          insertObs.run(makeId("obs"), entityId, text, "general", now);
+          existingObs.add(text);
+        }
       }
     }
     this.reindexEntity(entityId);
@@ -15908,14 +15936,14 @@ async function testGateConnection(cfg) {
     {
       entity: {
         id: "t0",
-        name: "PostgreSQL \u6279\u91CF\u5199\u5165\u6027\u80FD\u4F18\u5316",
+        name: "\u6570\u636E\u5E93\u6279\u91CF\u5199\u5165\u4F18\u5316",
         entityType: "decision",
-        project: "\u540E\u7AEF\u5DE5\u7A0B",
+        project: "\u793A\u4F8B\u540E\u7AEF\u9879\u76EE",
         summary: "executemany \u6BCF\u6279 500 \u6761\u63D0\u4EA4\u663E\u8457\u964D\u4F4E\u9501\u7ADE\u4E89",
         importance: 5,
         status: "pinned",
         source: "manual",
-        tags: ["postgresql", "database"],
+        tags: ["sqlite", "perf"],
         accessCount: 1,
         createdAt: (/* @__PURE__ */ new Date()).toISOString(),
         updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -15950,7 +15978,7 @@ async function testGateConnection(cfg) {
       neighbors: []
     }
   ];
-  const outcome = await gateRecallCandidates("PostgreSQL \u6279\u91CF\u63D2\u5165\u592A\u6162\u600E\u4E48\u8C03\u4F18\uFF1F", fakeHits, cfg);
+  const outcome = await gateRecallCandidates("\u6570\u636E\u5E93\u6279\u91CF\u63D2\u5165\u592A\u6162\u600E\u4E48\u8C03\u4F18\uFF1F", fakeHits, cfg);
   const elapsedMs = Date.now() - t0;
   if (outcome.fallbackReason) {
     return {
@@ -15971,7 +15999,7 @@ async function testGateConnection(cfg) {
     needMemory: !outcome.blockedByGate,
     keptIndices,
     scores: outcome.scores,
-    summary: passedSmartCheck ? `\u8FDE\u901A\u6210\u529F\uFF08${elapsedMs} ms\uFF09\uFF1A\u7CBE\u51C6\u653E\u884C\u300CPostgreSQL \u6279\u91CF\u5199\u5165\u6027\u80FD\u4F18\u5316\u300D\u3001\u62E6\u4E0B\u65E0\u5173\u6392\u7248\u5E72\u6270\u9879${scoreNote}` : `\u8FDE\u901A\u6210\u529F\uFF08${elapsedMs} ms\uFF09\uFF1A\u653E\u884C\u7D22\u5F15 [${keptIndices.join(", ")}]${scoreNote}`
+    summary: passedSmartCheck ? `\u8FDE\u901A\u6210\u529F\uFF08${elapsedMs} ms\uFF09\uFF1A\u7CBE\u51C6\u653E\u884C\u300C\u6570\u636E\u5E93\u8C03\u4F18\u300D\u3001\u62E6\u4E0B\u65E0\u5173\u6392\u7248\u5E72\u6270\u9879${scoreNote}` : `\u8FDE\u901A\u6210\u529F\uFF08${elapsedMs} ms\uFF09\uFF1A\u653E\u884C\u7D22\u5F15 [${keptIndices.join(", ")}]${scoreNote}`
   };
 }
 
@@ -15979,6 +16007,18 @@ async function testGateConnection(cfg) {
 import fs3 from "node:fs";
 import os from "node:os";
 import path3 from "node:path";
+function sameNormalizedPath(a, b) {
+  if (!a || !b) return false;
+  const na = path3.normalize(a.trim());
+  const nb = path3.normalize(b.trim());
+  return process.platform === "win32" ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+}
+function isHandoverMarkdownPath(filePath) {
+  if (!filePath) return false;
+  const base = path3.basename(filePath.trim());
+  if (!/\.md$/i.test(base)) return false;
+  return base.includes("\u6458\u8981") || base.includes("\u4EA4\u63A5");
+}
 function readTextSafe(filePath, maxChars = 16e3) {
   try {
     const stat = fs3.statSync(filePath);
@@ -16064,9 +16104,88 @@ function seedIfEmpty(db2, workspacePaths = []) {
   syncAntigravityAssets(db2, workspacePaths);
   db2.setMeta("seeded_v1", "1");
 }
-function ingestHandoverInsights(db2, filePath) {
+function upsertDeduplicatedHandoverAtom(db2, params) {
+  const exact = db2.getEntityByName(params.name);
+  if (exact) {
+    const sameSrc = exact.source === "sync" && sameNormalizedPath(exact.sourcePath, params.filePath);
+    const ent2 = db2.upsertEntity({
+      id: exact.id,
+      name: exact.name,
+      entityType: sameSrc ? params.entityType : exact.entityType,
+      project: params.project,
+      summary: sameSrc ? params.summary : exact.summary || params.summary,
+      importance: Math.max(exact.importance, params.importance),
+      status: exact.status === "pinned" ? "pinned" : params.status,
+      source: sameSrc ? "sync" : exact.source,
+      sourcePath: sameSrc ? params.filePath : exact.sourcePath,
+      tags: Array.from(/* @__PURE__ */ new Set([...exact.tags, ...params.tags])),
+      observations: params.observations,
+      replaceObservations: sameSrc
+    });
+    return { id: ent2.id, merged: false };
+  }
+  const similar = db2.findSimilarEntities(params.name, `${params.summary} ${params.observations.join(" ")}`, {
+    entityType: params.entityType,
+    project: params.project,
+    threshold: 0.62,
+    limit: 3
+  });
+  const matchedCandidate = similar.find((c) => {
+    const sameSrc = c.entity.source === "sync" && sameNormalizedPath(c.entity.sourcePath, params.filePath);
+    return sameSrc ? c.similarity >= 0.62 : c.similarity >= 0.7;
+  });
+  if (matchedCandidate) {
+    const target = matchedCandidate.entity;
+    const sameSrc = target.source === "sync" && sameNormalizedPath(target.sourcePath, params.filePath);
+    const ent2 = db2.upsertEntity({
+      id: target.id,
+      name: sameSrc ? params.name : target.name,
+      entityType: sameSrc ? params.entityType : target.entityType,
+      project: target.project || params.project,
+      summary: sameSrc ? params.summary : target.summary || params.summary,
+      importance: Math.max(target.importance, params.importance),
+      status: target.status === "pinned" ? "pinned" : params.status,
+      source: sameSrc ? "sync" : target.source,
+      sourcePath: sameSrc ? params.filePath : target.sourcePath,
+      tags: Array.from(/* @__PURE__ */ new Set([...target.tags, ...params.tags])),
+      observations: sameSrc ? params.observations : [params.summary, ...params.observations].filter(Boolean),
+      replaceObservations: sameSrc
+    });
+    return { id: ent2.id, merged: true };
+  }
+  const ent = db2.upsertEntity({
+    name: params.name,
+    entityType: params.entityType,
+    project: params.project,
+    summary: params.summary,
+    importance: params.importance,
+    status: params.status,
+    source: "sync",
+    sourcePath: params.filePath,
+    tags: params.tags,
+    observations: params.observations,
+    replaceObservations: true
+  });
+  return { id: ent.id, merged: false };
+}
+function applyInlineSupersedes(db2, newEntityId, rawText) {
+  const matches = rawText.matchAll(/(?:\[|（|\()(?:取代|替代|supersedes)[：:]\s*([^\]）)]+)(?:\]|）|\))/gi);
+  for (const m of matches) {
+    const targets = m[1].split(/[、,，;；]/).map((s) => s.trim()).filter(Boolean);
+    for (const oldName of targets) {
+      try {
+        db2.supersedeEntity(newEntityId, oldName, "\u4EA4\u63A5\u6458\u8981\u6F14\u8FDB\u53D6\u4EE3\u65E7\u7ED3\u8BBA");
+      } catch {
+      }
+    }
+  }
+}
+function ingestHandoverInsights(db2, filePath, docEntityId) {
+  const touchedIds = /* @__PURE__ */ new Set();
+  let upsertedAtoms = 0;
+  let mergedSimilar = 0;
   const text = readTextSafe(filePath, 2e4);
-  if (!text) return;
+  if (!text) return { touchedIds, upsertedAtoms, mergedSimilar };
   const project = inferProjectFromText(filePath, text);
   const projectHubName = project === "Antigravity" ? "Antigravity \u5DE5\u5177\u94FE" : project;
   ensureProjectHub(
@@ -16083,21 +16202,24 @@ function ingestHandoverInsights(db2, filePath) {
       if (!m) continue;
       const title = m[1].replace(/`/g, "").trim();
       const body = m[2].trim();
-      const ent = db2.upsertEntity({
+      const res = upsertDeduplicatedHandoverAtom(db2, {
         name: title,
         entityType: "pitfall",
         project: projectHubName,
         summary: body.slice(0, 180),
         importance: 4,
         status: "pinned",
-        source: "sync",
-        sourcePath: filePath,
+        filePath,
         tags: ["\u907F\u5751", projectHubName],
         observations: [body]
       });
+      touchedIds.add(res.id);
+      upsertedAtoms++;
+      if (res.merged) mergedSimilar++;
+      applyInlineSupersedes(db2, res.id, line);
       try {
         db2.upsertRelation({
-          from: ent.id,
+          from: res.id,
           to: projectHubName,
           relationType: "PART_OF",
           weight: 0.85,
@@ -16108,35 +16230,39 @@ function ingestHandoverInsights(db2, filePath) {
     }
   }
   const docTitle = extractMarkdownTitle(text, path3.basename(filePath, ".md"));
+  const docTarget = docEntityId || db2.resolveEntityId(docTitle);
   const subSections = text.split(/\n(?=###\s+)/);
   for (const rawSec of subSections.slice(1)) {
     const sec = rawSec.split(/\n#{1,2}\s+/)[0];
     const headerMatch = sec.match(/^###\s+(.+)/);
     if (!headerMatch) continue;
     const rawHeading = headerMatch[1].replace(/[`*]/g, "").trim();
-    const cleanHeading = rawHeading.replace(/^(?:\d+(?:\.\d+)*\.?\s+|[一二三四五六七八九十]+[、.．]\s*)/, "").trim();
+    const cleanHeading = rawHeading.replace(/^(?:\d+(?:\.\d+)*\.?\s+|[一二三四五六七八九十]+[、.．]\s*)/, "").replace(/(?:\[|（|\()(?:取代|替代|supersedes)[：:][^\]）)]+(?:\]|）|\))/gi, "").trim();
     if (cleanHeading.length < 3 || cleanHeading.length > 72) continue;
-    if (/^(?:下一步|待办|next steps|状态|目录|附录)/i.test(cleanHeading)) continue;
+    if (/^(?:下一步|待办|next steps|状态|目录|附录|原始日志|回查索引)/i.test(cleanHeading)) continue;
     const bodyLines = sec.split(/\r?\n/).slice(1).map((l) => l.trim()).filter((l) => /^[-*\d.]+\s+/.test(l)).map((l) => l.replace(/^[-*\d.]+\s+/, "").replace(/\*\*/g, "").replace(/`/g, "").trim()).filter((l) => l.length >= 12 && l.length <= 240);
     if (bodyLines.length < 2) continue;
     const isPaperSec = /论文|超图|实验|hyper|rag|方法|基线|模块/i.test(cleanHeading + " " + bodyLines[0]);
     const isPitfallSec = /坑|报错|乱码|失败|红线|冲突/i.test(cleanHeading);
     const eType = isPitfallSec ? "pitfall" : isPaperSec ? "paper" : "decision";
-    const atom = db2.upsertEntity({
+    const res = upsertDeduplicatedHandoverAtom(db2, {
       name: cleanHeading,
       entityType: eType,
       project: projectHubName,
       summary: bodyLines[0].slice(0, 175),
       importance: 4,
       status: "active",
-      source: "sync",
-      sourcePath: filePath,
+      filePath,
       tags: ["\u539F\u5B50\u6458\u8981", projectHubName],
       observations: bodyLines.slice(0, 6)
     });
+    touchedIds.add(res.id);
+    upsertedAtoms++;
+    if (res.merged) mergedSimilar++;
+    applyInlineSupersedes(db2, res.id, sec);
     try {
       db2.upsertRelation({
-        from: atom.id,
+        from: res.id,
         to: projectHubName,
         relationType: "PART_OF",
         weight: 0.84,
@@ -16145,10 +16271,10 @@ function ingestHandoverInsights(db2, filePath) {
     } catch {
     }
     try {
-      if (db2.resolveEntityId(docTitle)) {
+      if (docTarget) {
         db2.upsertRelation({
-          from: atom.id,
-          to: docTitle,
+          from: res.id,
+          to: docTarget,
           relationType: "DOCUMENTS",
           weight: 0.72,
           description: "\u6E90\u81EA\u4EA4\u63A5\u6458\u8981\u5C0F\u8282"
@@ -16157,6 +16283,90 @@ function ingestHandoverInsights(db2, filePath) {
     } catch {
     }
   }
+  return { touchedIds, upsertedAtoms, mergedSimilar };
+}
+function syncHandoverFile(db2, filePath) {
+  const fullPath = path3.normalize(filePath.trim());
+  const content = readTextSafe(fullPath, 2e4);
+  if (content.length < 80) {
+    return { synced: false, docEntityId: null, project: "__global__", upsertedAtoms: 0, mergedSimilar: 0, archivedStale: 0 };
+  }
+  const projRaw = inferProjectFromText(fullPath, content);
+  const projectHubName = projRaw === "Antigravity" ? "Antigravity \u5DE5\u5177\u94FE" : projRaw;
+  if (projectHubName !== "__global__") {
+    ensureProjectHub(db2, projectHubName, `${projectHubName} \u5DE5\u4F5C\u533A\u4E0E\u4EA4\u63A5\u6C89\u6DC0`, [projectHubName]);
+  }
+  const existingBySource = db2.getEntitiesBySourcePath(fullPath);
+  const existingMainDoc = existingBySource.find(
+    (e) => e.entityType === "artifact" && e.tags.includes("handover")
+  );
+  const fileName = path3.basename(fullPath);
+  const parentName = path3.basename(path3.dirname(fullPath));
+  const title = extractMarkdownTitle(content, fileName.replace(/\.md$/i, ""));
+  const obs = extractBulletsAndHeadings(content, 8);
+  const isSummary = fileName.includes("\u6458\u8981");
+  const docEnt = db2.upsertEntity({
+    id: existingMainDoc?.id,
+    name: title,
+    entityType: "artifact",
+    project: projectHubName,
+    summary: `\u5DE5\u4F5C\u533A\u6838\u5FC3\u4EA4\u63A5\u6458\u8981 (${parentName}/${fileName})`,
+    importance: isSummary ? 5 : 3,
+    status: isSummary ? "pinned" : "active",
+    source: "sync",
+    sourcePath: fullPath,
+    tags: ["handover", parentName],
+    observations: obs,
+    replaceObservations: true
+  });
+  if (projectHubName !== "__global__") {
+    try {
+      db2.upsertRelation({
+        from: docEnt.id,
+        to: projectHubName,
+        relationType: "DOCUMENTS",
+        weight: 0.9,
+        description: "\u5DE5\u4F5C\u533A\u4EA4\u63A5\u6458\u8981\u4E0E\u6587\u6863"
+      });
+    } catch {
+    }
+    if (docEnt.status === "pinned") {
+      const siblingPinnedHandovers = db2.getAllEntities().filter(
+        (e) => e.id !== docEnt.id && e.project === projectHubName && e.entityType === "artifact" && e.status === "pinned" && e.tags.includes("handover") && !sameNormalizedPath(e.sourcePath, fullPath)
+      );
+      for (const oldDoc of siblingPinnedHandovers) {
+        db2.upsertEntity({
+          id: oldDoc.id,
+          name: oldDoc.name,
+          status: "active",
+          importance: 3,
+          source: oldDoc.source
+        });
+      }
+    }
+  }
+  const insights = ingestHandoverInsights(db2, fullPath, docEnt.id);
+  let archivedStale = 0;
+  for (const prev of existingBySource) {
+    if (prev.id === docEnt.id) continue;
+    if (prev.source === "sync" && prev.status !== "archived" && !insights.touchedIds.has(prev.id)) {
+      db2.upsertEntity({
+        id: prev.id,
+        name: prev.name,
+        status: "archived",
+        source: "sync"
+      });
+      archivedStale++;
+    }
+  }
+  return {
+    synced: true,
+    docEntityId: docEnt.id,
+    project: projectHubName,
+    upsertedAtoms: insights.upsertedAtoms,
+    mergedSimilar: insights.mergedSimilar,
+    archivedStale
+  };
 }
 function syncAntigravityAssets(db2, workspacePaths = []) {
   const home = os.homedir();
@@ -16213,7 +16423,7 @@ function syncAntigravityAssets(db2, workspacePaths = []) {
         entityType: "tool",
         project: "Antigravity \u5DE5\u5177\u94FE",
         summary: (manifest.description || `Antigravity \u5168\u5C40\u63D2\u4EF6 ${dir.name}`).slice(0, 220),
-        importance: ["memory-atlas"].includes(dir.name) ? 4 : 3,
+        importance: ["clean-typography", "context-hygiene", "partner-persona", "memory-atlas"].includes(dir.name) ? 4 : 3,
         status: "active",
         source: "sync",
         sourcePath: manifestPath,
@@ -16261,6 +16471,8 @@ function syncAntigravityAssets(db2, workspacePaths = []) {
             });
             report.relationsCreated++;
           } catch {
+          }
+          if (dir.name === "partner-persona") {
           }
         }
       }
@@ -16337,6 +16549,14 @@ function syncAntigravityAssets(db2, workspacePaths = []) {
         continue;
       }
       const fullPath = path3.join(root, f.name);
+      if (isHandoverMarkdownPath(fullPath)) {
+        const res = syncHandoverFile(db2, fullPath);
+        if (res.synced) {
+          report.artifactsSynced++;
+          report.relationsCreated++;
+        }
+        continue;
+      }
       const content = readTextSafe(fullPath, 16e3);
       if (content.length < 80) continue;
       const projRaw = inferProjectFromText(fullPath, content);
@@ -16344,19 +16564,22 @@ function syncAntigravityAssets(db2, workspacePaths = []) {
       if (projectHubName !== "__global__") {
         ensureProjectHub(db2, projectHubName, `${projectHubName} \u5DE5\u4F5C\u533A\u4E0E\u4EA4\u63A5\u6C89\u6DC0`, [projectHubName]);
       }
+      const existingDoc = db2.getEntitiesBySourcePath(fullPath).find((e) => e.entityType === "artifact");
       const title = extractMarkdownTitle(content, f.name.replace(/\.md$/i, ""));
       const obs = extractBulletsAndHeadings(content, 8);
       const docEnt = db2.upsertEntity({
+        id: existingDoc?.id,
         name: title,
         entityType: "artifact",
         project: projectHubName,
         summary: `\u5DE5\u4F5C\u533A\u6838\u5FC3\u6587\u6863 (${path3.basename(root)}/${f.name})`,
-        importance: f.name.includes("\u6458\u8981") ? 5 : 3,
-        status: f.name.includes("\u6458\u8981") ? "pinned" : "active",
+        importance: 3,
+        status: "active",
         source: "sync",
         sourcePath: fullPath,
         tags: ["handover", path3.basename(root)],
-        observations: obs
+        observations: obs,
+        replaceObservations: true
       });
       report.artifactsSynced++;
       if (projectHubName !== "__global__") {
@@ -16371,9 +16594,6 @@ function syncAntigravityAssets(db2, workspacePaths = []) {
           report.relationsCreated++;
         } catch {
         }
-      }
-      if (f.name.includes("\u6458\u8981") || f.name.includes("\u4EA4\u63A5")) {
-        ingestHandoverInsights(db2, fullPath);
       }
     }
   }
@@ -16929,7 +17149,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
         });
         let ent;
         let mergedIntoExisting = false;
-        if (args.mergeSimilar && similarBefore.length > 0 && similarBefore[0].similarity >= 0.78) {
+        if (args.mergeSimilar && similarBefore.length > 0 && similarBefore[0].similarity >= 0.68) {
           const target = similarBefore[0].entity;
           ent = db.upsertEntity({
             id: target.id,

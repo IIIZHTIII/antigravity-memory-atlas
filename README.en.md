@@ -67,6 +67,14 @@ npm run deploy     # Deploys clean runtime files to ~/.gemini/config/plugins/mem
 - **[Context Ring](https://github.com/IIIZHTIII/context-ring)**: Minimalist context-window gauge & 0-token compaction reminder hook
 - **[Usage Pulse](https://github.com/IIIZHTIII/usage-pulse)**: GitHub-style monthly token usage heatmap & model breakdown
 
+## Changelog
+
+### v1.1.0 (2026-12-29)
+- **Auto Handover Sync (`PostToolUse`)**: Added a `PostToolUse` hook that incrementally refreshes, deduplicates, and archives stale nodes whenever `*_精简交接摘要.md` handover docs are written.
+- **Turn-End Guard (`Stop`)**: Added a cooldown-protected `Stop` hook to prompt high-signal persistence and `SUPERSEDES` chains at key decisions.
+- **3D / 2D Graph Stability**: Hardened `Brain3DView.tsx` and `Graph2DView.tsx` against non-finite coordinates and missing `importance` values, and improved orphan node layout.
+- **Rules & Storage Refinements**: Updated `rules/AGENTS.md`, `server/db.ts`, `server/sync.ts`, `server/gate.ts`, and `hooks/memory_hook.ts`.
+
 ## License
 
 [MIT](LICENSE) © 2026 IIIZHTIII

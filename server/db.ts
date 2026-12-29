@@ -172,6 +172,7 @@ export interface UpsertEntityInput {
   sourcePath?: string | null;
   tags?: string[];
   observations?: string[];
+  replaceObservations?: boolean;
 }
 
 export interface UpsertRelationInput {
@@ -424,14 +425,39 @@ export class MemoryDatabase {
     };
   }
 
+  public getEntitiesBySourcePath(sourcePath: string): MemoryEntity[] {
+    const norm = path.normalize(sourcePath.trim());
+    if (!norm) return [];
+    const targetKey = process.platform === 'win32' ? norm.toLowerCase() : norm;
+    const rows = this.db
+      .prepare('SELECT * FROM entities WHERE source_path IS NOT NULL')
+      .all() as Record<string, unknown>[];
+    const matched: MemoryEntity[] = [];
+    for (const r of rows) {
+      const sp = path.normalize(String(r.source_path || ''));
+      const key = process.platform === 'win32' ? sp.toLowerCase() : sp;
+      if (key === targetKey) {
+        matched.push(this.hydrateEntity(r));
+      }
+    }
+    return matched;
+  }
+
   public upsertEntity(input: UpsertEntityInput): MemoryEntity {
     const now = new Date().toISOString();
     const cleanName = input.name.trim();
     if (!cleanName) throw new Error('Entity name is required');
 
+    const byName = this.getEntityByName(cleanName);
     let existing: MemoryEntity | null = null;
-    if (input.id) existing = this.getEntityById(input.id);
-    if (!existing) existing = this.getEntityByName(cleanName);
+    if (input.id) {
+      existing = this.getEntityById(input.id);
+      if (existing && byName && byName.id !== existing.id) {
+        this.mergeEntities(byName.id, existing.id);
+        existing = this.getEntityById(byName.id);
+      }
+    }
+    if (!existing) existing = byName;
 
     const entityType = input.entityType
       ? normalizeEntityType(input.entityType)
@@ -441,7 +467,8 @@ export class MemoryDatabase {
     const importance = Math.max(1, Math.min(5, Math.round(input.importance ?? existing?.importance ?? 3)));
     const status: EntityStatus = input.status ?? existing?.status ?? 'active';
     const source: MemorySource = input.source ?? existing?.source ?? 'agent';
-    const sourcePath = input.sourcePath !== undefined ? input.sourcePath : existing?.sourcePath ?? null;
+    const rawSourcePath = input.sourcePath !== undefined ? input.sourcePath : existing?.sourcePath ?? null;
+    const sourcePath = rawSourcePath ? path.normalize(rawSourcePath) : null;
 
     const mergedTags = input.tags
       ? Array.from(new Set(input.tags.map((t) => t.trim()).filter(Boolean)))
@@ -498,22 +525,27 @@ export class MemoryDatabase {
       this.logActivity('create_entity', entityId, cleanName, `新建记忆节点 [${entityType}]`, now);
     }
 
-    if (input.observations && input.observations.length > 0) {
-      const existingObs = new Set(
-        (
-          this.db.prepare('SELECT content FROM observations WHERE entity_id = ?').all(entityId) as {
-            content: string;
-          }[]
-        ).map((r) => r.content.trim())
-      );
-      const insertObs = this.db.prepare(
-        'INSERT INTO observations (id, entity_id, content, category, created_at) VALUES (?, ?, ?, ?, ?)'
-      );
-      for (const obs of input.observations) {
-        const text = obs.trim();
-        if (!text || existingObs.has(text)) continue;
-        insertObs.run(makeId('obs'), entityId, text, 'general', now);
-        existingObs.add(text);
+    if (input.observations) {
+      if (input.replaceObservations) {
+        this.db.prepare('DELETE FROM observations WHERE entity_id = ?').run(entityId);
+      }
+      if (input.observations.length > 0) {
+        const existingObs = new Set(
+          (
+            this.db.prepare('SELECT content FROM observations WHERE entity_id = ?').all(entityId) as {
+              content: string;
+            }[]
+          ).map((r) => r.content.trim())
+        );
+        const insertObs = this.db.prepare(
+          'INSERT INTO observations (id, entity_id, content, category, created_at) VALUES (?, ?, ?, ?, ?)'
+        );
+        for (const obs of input.observations) {
+          const text = obs.trim();
+          if (!text || existingObs.has(text)) continue;
+          insertObs.run(makeId('obs'), entityId, text, 'general', now);
+          existingObs.add(text);
+        }
       }
     }
 

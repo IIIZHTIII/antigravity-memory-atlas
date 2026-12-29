@@ -4,25 +4,44 @@ import os from 'node:os';
 import path from 'node:path';
 import { MemoryDatabase } from '../server/db.js';
 import { gateRecallCandidates, loadGateConfig } from '../server/gate.js';
-import { seedIfEmpty } from '../server/sync.js';
+import { isHandoverMarkdownPath, seedIfEmpty, syncHandoverFile } from '../server/sync.js';
+
+interface ToolCallPayload {
+  id?: string;
+  name?: string;
+  args?: Record<string, unknown>;
+}
 
 interface HookInput {
   hookEventName?: string;
   conversationId?: string;
   workspacePaths?: string[];
+  transcriptPath?: string;
   cwd?: string;
   lastUserInput?: string;
   invocationNum?: number;
+  // PostToolUse fields
+  toolCall?: ToolCallPayload;
+  error?: string;
+  // Stop fields
+  executionNum?: number;
+  terminationReason?: string;
+  fullyIdle?: boolean;
+  continuationActive?: boolean;
 }
 
 interface ConvHookState {
   lastQueryHash: string;
   turn: number;
   injectedAtTurn: Record<string, number>;
+  lastMemoryWriteTurn?: number;
+  lastMemoryPromptTurn?: number;
 }
 
 const TRIVIAL_INPUT_RE =
   /^(?:继续|好的|好|行|嗯|收到|谢谢|感谢|可以|没问题|明白了|了解|知道了|ok|okay|yes|no|sure|thanks|thx|continue|go|a|b|c|d|1|2|3|4|选[a-d1-4])[!！。.~～?？]*$/i;
+
+const STOP_COOLDOWN_TURNS = 6;
 
 function readStdin(): string {
   try {
@@ -39,6 +58,27 @@ function getDataDir(): string {
   );
 }
 
+function unquoteArg(val: unknown): string {
+  if (val === undefined || val === null) return '';
+  const raw = String(val).trim();
+  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed === 'string') return parsed.trim();
+    } catch {
+      return raw.slice(1, -1).trim();
+    }
+  }
+  return raw;
+}
+
+function extractCleanUserRequest(raw: string): string {
+  if (!raw) return '';
+  const m = raw.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i);
+  const body = m ? m[1] : raw;
+  return body.trim();
+}
+
 function loadHookState(statePath: string): Record<string, ConvHookState> {
   try {
     if (fs.existsSync(statePath)) {
@@ -53,6 +93,8 @@ function loadHookState(statePath: string): Record<string, ConvHookState> {
             lastQueryHash: String(o.lastQueryHash || ''),
             turn: Number(o.turn || 0),
             injectedAtTurn: o.injectedAtTurn && typeof o.injectedAtTurn === 'object' ? o.injectedAtTurn : {},
+            lastMemoryWriteTurn: o.lastMemoryWriteTurn !== undefined ? Number(o.lastMemoryWriteTurn) : undefined,
+            lastMemoryPromptTurn: o.lastMemoryPromptTurn !== undefined ? Number(o.lastMemoryPromptTurn) : undefined,
           };
         }
       }
@@ -66,6 +108,7 @@ function loadHookState(statePath: string): Record<string, ConvHookState> {
 
 function saveHookState(statePath: string, state: Record<string, ConvHookState>): void {
   try {
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
     const keys = Object.keys(state);
     if (keys.length > 80) {
       for (const k of keys.slice(0, keys.length - 80)) delete state[k];
@@ -91,6 +134,145 @@ function isTrivialQuery(query: string): boolean {
   return false;
 }
 
+interface TurnTranscriptSummary {
+  calledMemoryTool: boolean;
+  touchedHandoverDoc: boolean;
+  editedFiles: boolean;
+  finalModelResponse: string;
+}
+
+function inspectLatestTurnTranscript(transcriptPath?: string): TurnTranscriptSummary {
+  const result: TurnTranscriptSummary = {
+    calledMemoryTool: false,
+    touchedHandoverDoc: false,
+    editedFiles: false,
+    finalModelResponse: '',
+  };
+  if (!transcriptPath) return result;
+
+  try {
+    if (!fs.existsSync(transcriptPath)) return result;
+    const stat = fs.statSync(transcriptPath);
+    if (!stat.isFile() || stat.size === 0) return result;
+
+    const readBytes = Math.min(stat.size, 48 * 1024);
+    const startOffset = Math.max(0, stat.size - readBytes);
+    const fd = fs.openSync(transcriptPath, 'r');
+    const buf = Buffer.alloc(readBytes);
+    fs.readSync(fd, buf, 0, readBytes, startOffset);
+    fs.closeSync(fd);
+
+    const text = buf.toString('utf-8');
+    const lines = text.split(/\r?\n/).filter(Boolean);
+    // If we read from middle of file, skip potentially partial first line
+    const cleanLines = startOffset > 0 ? lines.slice(1) : lines;
+
+    const parsed: Record<string, unknown>[] = [];
+    let lastUserIdx = -1;
+    for (let i = 0; i < cleanLines.length; i++) {
+      try {
+        const obj = JSON.parse(cleanLines[i]) as Record<string, unknown>;
+        parsed.push(obj);
+        if (obj.type === 'USER_INPUT') {
+          lastUserIdx = parsed.length - 1;
+        }
+      } catch {
+        // ignore malformed line
+      }
+    }
+
+    const turnSlice = lastUserIdx >= 0 ? parsed.slice(lastUserIdx + 1) : parsed;
+    for (const step of turnSlice) {
+      const rawStep = JSON.stringify(step);
+      if (rawStep.includes('memory_remember') || rawStep.includes('memory_sync_workspace')) {
+        result.calledMemoryTool = true;
+      }
+      if (rawStep.includes('精简交接摘要') && rawStep.includes('.md')) {
+        result.touchedHandoverDoc = true;
+      }
+      if (Array.isArray(step.tool_calls)) {
+        for (const tc of step.tool_calls as Record<string, unknown>[]) {
+          const n = String(tc.name || '').toLowerCase();
+          if (
+            n === 'write_file' ||
+            n === 'edit_file' ||
+            n === 'write_to_file' ||
+            n === 'replace_file_content' ||
+            n === 'multi_replace_file_content'
+          ) {
+            result.editedFiles = true;
+          }
+        }
+      }
+      if (step.type === 'PLANNER_RESPONSE' && typeof step.content === 'string' && step.content.trim()) {
+        result.finalModelResponse = step.content.trim();
+      }
+    }
+  } catch {
+    // ignore transcript read errors
+  }
+
+  return result;
+}
+
+function resolveHandoverPathFromToolCall(
+  tc: ToolCallPayload | undefined,
+  workspacePaths: string[] = [],
+  cwd = ''
+): string | null {
+  if (!tc) return null;
+  const args = tc.args ?? {};
+  const directCandidates = [
+    args.Path,
+    args.TargetFile,
+    args.path,
+    args.filePath,
+    args.target_file,
+  ]
+    .map(unquoteArg)
+    .filter(Boolean);
+
+  for (const p of directCandidates) {
+    const resolved = path.isAbsolute(p) ? p : path.resolve(cwd || workspacePaths[0] || process.cwd(), p);
+    if (isHandoverMarkdownPath(resolved) && fs.existsSync(resolved)) {
+      return path.normalize(resolved);
+    }
+  }
+
+  // Also catch shell-script writes to *_精简交接摘要.md inside run_command
+  const cmdLine = unquoteArg(args.CommandLine ?? args.command);
+  if (cmdLine && (cmdLine.includes('交接') || cmdLine.includes('摘要')) && cmdLine.includes('.md')) {
+    const roots = Array.from(new Set([...workspacePaths, cwd].filter(Boolean)));
+    const now = Date.now();
+    for (const r of roots) {
+      try {
+        if (!fs.existsSync(r)) continue;
+        for (const entry of fs.readdirSync(r, { withFileTypes: true })) {
+          if (!entry.isFile() || !isHandoverMarkdownPath(entry.name)) continue;
+          const full = path.join(r, entry.name);
+          const mtime = fs.statSync(full).mtimeMs;
+          if (now - mtime <= 15000) {
+            return path.normalize(full);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  return null;
+}
+
+function isMemoryWriteToolCall(tc: ToolCallPayload | undefined): boolean {
+  if (!tc) return false;
+  const name = String(tc.name || '').toLowerCase();
+  if (name.includes('memory_remember') || name.includes('memory_sync_workspace')) return true;
+  const args = tc.args ?? {};
+  const mcpTool = unquoteArg(args.ToolName ?? args.toolName).toLowerCase();
+  return mcpTool === 'memory_remember' || mcpTool === 'memory_sync_workspace';
+}
+
 async function main(): Promise<void> {
   const raw = readStdin().trim();
   if (!raw) {
@@ -106,18 +288,159 @@ async function main(): Promise<void> {
     return;
   }
 
+  const event = input.hookEventName || '';
   const dataDir = getDataDir();
+  const statePath = path.join(dataDir, 'hook_state.json');
+  const convId = input.conversationId || 'default';
+
+  // ── 1. PostToolUse Fast-Path: Auto-sync handover .md & track memory writes (<5ms when idle) ──
+  if (event === 'PostToolUse') {
+    if (input.error) {
+      process.stdout.write('{}');
+      return;
+    }
+
+    if (isMemoryWriteToolCall(input.toolCall)) {
+      const allStates = loadHookState(statePath);
+      const convState = allStates[convId] ?? { lastQueryHash: '', turn: 1, injectedAtTurn: {} };
+      convState.lastMemoryWriteTurn = Math.max(1, convState.turn);
+      convState.lastMemoryPromptTurn = convState.lastMemoryWriteTurn;
+      allStates[convId] = convState;
+      saveHookState(statePath, allStates);
+      process.stdout.write('{}');
+      return;
+    }
+
+    const handoverPath = resolveHandoverPathFromToolCall(input.toolCall, input.workspacePaths, input.cwd);
+    if (handoverPath) {
+      const db = new MemoryDatabase(dataDir);
+      try {
+        seedIfEmpty(db, input.workspacePaths ?? []);
+        const res = syncHandoverFile(db, handoverPath);
+        if (res.synced) {
+          db.logActivity(
+            'sync',
+            res.docEntityId,
+            path.basename(handoverPath),
+            `自动去重同步交接摘要 (原子节点 ${res.upsertedAtoms} · 语义合并 ${res.mergedSimilar} · 归档旧项 ${res.archivedStale})`
+          );
+        }
+        const allStates = loadHookState(statePath);
+        const convState = allStates[convId] ?? { lastQueryHash: '', turn: 1, injectedAtTurn: {} };
+        convState.lastMemoryWriteTurn = Math.max(1, convState.turn);
+        convState.lastMemoryPromptTurn = convState.lastMemoryWriteTurn;
+        allStates[convId] = convState;
+        saveHookState(statePath, allStates);
+      } finally {
+        db.close();
+      }
+    }
+
+    process.stdout.write('{}');
+    return;
+  }
+
+  // ── 2. Stop Gatekeeper (1A): High-signal decision / milestone catch with cooldown lock ──
+  if (event === 'Stop') {
+    // Never loop more than once per turn, and never interfere with errors/cancels
+    if (
+      input.continuationActive ||
+      (input.executionNum ?? 0) > 0 ||
+      Boolean(input.error) ||
+      (input.terminationReason && input.terminationReason !== 'NO_TOOL_CALL')
+    ) {
+      process.stdout.write(JSON.stringify({ decision: 'allow' }));
+      return;
+    }
+
+    const userQuery = extractCleanUserRequest(input.lastUserInput || '');
+    if (!userQuery || userQuery.startsWith('/compact') || userQuery.startsWith('/memory-atlas')) {
+      process.stdout.write(JSON.stringify({ decision: 'allow' }));
+      return;
+    }
+
+    const allStates = loadHookState(statePath);
+    const convState = allStates[convId] ?? { lastQueryHash: '', turn: 1, injectedAtTurn: {} };
+    const currentTurn = Math.max(1, convState.turn);
+
+    // Skip if memory was already written or prompted in this turn
+    if (
+      convState.lastMemoryWriteTurn === currentTurn ||
+      convState.lastMemoryPromptTurn === currentTurn
+    ) {
+      process.stdout.write(JSON.stringify({ decision: 'allow' }));
+      return;
+    }
+
+    const turnSummary = inspectLatestTurnTranscript(input.transcriptPath);
+    if (turnSummary.calledMemoryTool || turnSummary.touchedHandoverDoc) {
+      convState.lastMemoryWriteTurn = currentTurn;
+      convState.lastMemoryPromptTurn = currentTurn;
+      allStates[convId] = convState;
+      saveHookState(statePath, allStates);
+      process.stdout.write(JSON.stringify({ decision: 'allow' }));
+      return;
+    }
+
+    const explicitRememberCmd =
+      /(?:记住|记下|记入|写入|存进|同步到).{0,10}(?:星图|记忆|memory)/i.test(userQuery) ||
+      /^(?:记住这个|把这(?:个|条)记下来)/.test(userQuery);
+
+    const isExploratoryQuestion =
+      !explicitRememberCmd &&
+      (/[?？]$/.test(userQuery) ||
+        /(?:有什么方案|哪个效果好|怎么实现|讲讲|为什么|怎么弄|是什么|能不能|要不要|对不对|是吗|吗[?？]?$)/.test(
+          userQuery
+        ));
+
+    const explicitSignOff =
+      !isExploratoryQuestion &&
+      /(?:就按这个(?:方案|思路|来|定|办)|拍板|定稿|以后(?:统一|都)(?:按|用)|定死用|最终就选)/.test(userQuery) &&
+      turnSummary.finalModelResponse.length >= 60;
+
+    const isTierS = explicitRememberCmd || explicitSignOff;
+
+    const turnsSincePrompt =
+      convState.lastMemoryPromptTurn !== undefined
+        ? currentTurn - convState.lastMemoryPromptTurn
+        : STOP_COOLDOWN_TURNS + 1;
+
+    const isTierA =
+      !isExploratoryQuestion &&
+      turnsSincePrompt >= STOP_COOLDOWN_TURNS &&
+      turnSummary.editedFiles &&
+      turnSummary.finalModelResponse.length >= 120 &&
+      /(?:根因(?:是|在于)|踩坑|避坑|核心决策|架构升级|修复完成|实测通过|验证通过|闭环完成|最终参数|消融结果)/.test(
+        turnSummary.finalModelResponse
+      );
+
+    if (isTierS || isTierA) {
+      convState.lastMemoryPromptTurn = currentTurn;
+      allStates[convId] = convState;
+      saveHookState(statePath, allStates);
+      process.stdout.write(
+        JSON.stringify({
+          decision: 'continue',
+          reason:
+            '[Memory Atlas 自动闭环守门] 检测到本轮已有明确拍板的方案、工程里程碑或关键避坑结论尚未写入星图。请立即调用一次 memory_remember（传 mergeSimilar: true 自动语义去重；若本轮结论取代了旧方案，传 supersedes: ["旧节点名称"] 自动归档旧记忆；若评估仅为一次性琐碎改动无需长期沉淀，直接一句话说明跳过即可），完成后简短收尾，切勿重复前文回答。',
+        })
+      );
+      return;
+    }
+
+    process.stdout.write(JSON.stringify({ decision: 'allow' }));
+    return;
+  }
+
+  // ── 3. SessionStart & PreInvocation: Recall from Memory Atlas ──
   const cfg = loadGateConfig(dataDir);
   const db = new MemoryDatabase(dataDir);
   seedIfEmpty(db, input.workspacePaths ?? []);
-
-  const event = input.hookEventName || '';
   const projectHint = detectProjectHint(input.workspacePaths, input.cwd);
 
   if (event === 'SessionStart') {
     const all = db.getAllEntities().filter((e) => {
       if (e.status === 'archived') return false;
-      // Hard optimization #1: skip always-on rule nodes already injected by Antigravity
       if (cfg.skipRuleNodes && e.entityType === 'rule') return false;
       return true;
     });
@@ -164,17 +487,14 @@ async function main(): Promise<void> {
   }
 
   if (event === 'PreInvocation') {
-    const query = (input.lastUserInput || '').trim();
-    // Hard optimization #3: trivial/short/confirmation input short-circuit
+    const query = extractCleanUserRequest(input.lastUserInput || '');
     if (isTrivialQuery(query)) {
       db.close();
       process.stdout.write('{}');
       return;
     }
 
-    const convId = input.conversationId || 'default';
     const qHash = crypto.createHash('sha1').update(query).digest('hex').slice(0, 12);
-    const statePath = path.join(dataDir, 'hook_state.json');
     const allStates = loadHookState(statePath);
     const convState: ConvHookState = allStates[convId] ?? {
       lastQueryHash: '',
@@ -182,7 +502,6 @@ async function main(): Promise<void> {
       injectedAtTurn: {},
     };
 
-    // Same user input across multi-step tool loop -> deduplicate immediately
     if (convState.lastQueryHash === qHash) {
       db.close();
       process.stdout.write('{}');
@@ -192,14 +511,12 @@ async function main(): Promise<void> {
     convState.lastQueryHash = qHash;
     convState.turn += 1;
 
-    // Coarse hybrid recall pool (Top 12 before hard filters & System-One gate)
     const rawHits = db.hybridSearch(query, {
       limit: 12,
       includeArchived: false,
       recordAccess: false,
     });
 
-    // Hard optimizations #1 (skip rule), #2 (session cooldown), #4 (workspace project boost)
     const filtered = rawHits
       .filter((h) => {
         if (cfg.skipRuleNodes && h.entity.entityType === 'rule') return false;
@@ -212,7 +529,6 @@ async function main(): Promise<void> {
       .map((h) => {
         let adjusted = h.score;
         if (projectHint && h.entity.project === projectHint) adjusted += 0.07;
-        // Slightly dampen self-referential plugin meta card unless user explicitly searches plugin internals
         if (h.entity.name.startsWith('插件:') && !/插件|plugin|mcp/i.test(query)) {
           adjusted -= 0.1;
         }
@@ -232,7 +548,6 @@ async function main(): Promise<void> {
       return;
     }
 
-    // Record injected entity turns for session cooldown & real recall analytics
     for (const h of gated.hits) {
       convState.injectedAtTurn[h.entity.id] = convState.turn;
     }

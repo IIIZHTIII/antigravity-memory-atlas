@@ -569,7 +569,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
         let ent;
         let mergedIntoExisting = false;
-        if (args.mergeSimilar && similarBefore.length > 0 && similarBefore[0].similarity >= 0.78) {
+        if (args.mergeSimilar && similarBefore.length > 0 && similarBefore[0].similarity >= 0.68) {
           const target = similarBefore[0].entity;
           ent = db.upsertEntity({
             id: target.id,

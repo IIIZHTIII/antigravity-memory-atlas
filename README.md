@@ -67,6 +67,14 @@ npm run deploy     # 部署精简运行文件到 ~/.gemini/config/plugins/memory
 - **[Context Ring 上下文圆环](https://github.com/IIIZHTIII/context-ring)**：实时上下文水位圆环 + 0-Token 过线自动提醒钩子
 - **[Usage Pulse 用量日历](https://github.com/IIIZHTIII/usage-pulse)**：GitHub 风格月度 Token 用量热力图与模型分布统计
 
+## 更新日志
+
+### v1.1.0 (2026-12-29)
+- **交接摘要落盘自动同源同步（`PostToolUse`）**：新增 `PostToolUse` 钩子自动识别 `*_精简交接摘要.md`，原地刷新同源原子节点、语义去重合并并归档旧项。
+- **回合结束闭环守门（`Stop`）**：新增带防死循环与冷却控制的 `Stop` 钩子，在明确拍板或关键避坑收尾时提醒沉淀并维护 `SUPERSEDES` 演化链。
+- **3D / 2D 图谱稳定性加固**：修复 `Brain3DView.tsx` 与 `Graph2DView.tsx` 在非有限坐标与缺失 `importance` 下的边界异常，优化孤立节点布局。
+- **规则与存储同步优化**：更新 `rules/AGENTS.md`、`server/db.ts`、`server/sync.ts`、`server/gate.ts` 与 `hooks/memory_hook.ts`。
+
 ## License
 
 [MIT](LICENSE) © 2026 IIIZHTIII

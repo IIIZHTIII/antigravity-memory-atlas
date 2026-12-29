@@ -415,20 +415,43 @@ var MemoryDatabase = class {
       observations
     };
   }
+  getEntitiesBySourcePath(sourcePath) {
+    const norm = path.normalize(sourcePath.trim());
+    if (!norm) return [];
+    const targetKey = process.platform === "win32" ? norm.toLowerCase() : norm;
+    const rows = this.db.prepare("SELECT * FROM entities WHERE source_path IS NOT NULL").all();
+    const matched = [];
+    for (const r of rows) {
+      const sp = path.normalize(String(r.source_path || ""));
+      const key = process.platform === "win32" ? sp.toLowerCase() : sp;
+      if (key === targetKey) {
+        matched.push(this.hydrateEntity(r));
+      }
+    }
+    return matched;
+  }
   upsertEntity(input) {
     const now = (/* @__PURE__ */ new Date()).toISOString();
     const cleanName = input.name.trim();
     if (!cleanName) throw new Error("Entity name is required");
+    const byName = this.getEntityByName(cleanName);
     let existing = null;
-    if (input.id) existing = this.getEntityById(input.id);
-    if (!existing) existing = this.getEntityByName(cleanName);
+    if (input.id) {
+      existing = this.getEntityById(input.id);
+      if (existing && byName && byName.id !== existing.id) {
+        this.mergeEntities(byName.id, existing.id);
+        existing = this.getEntityById(byName.id);
+      }
+    }
+    if (!existing) existing = byName;
     const entityType = input.entityType ? normalizeEntityType(input.entityType) : existing?.entityType ?? "concept";
     const project = (input.project ?? existing?.project ?? "__global__").trim() || "__global__";
     const summary = input.summary !== void 0 ? input.summary.trim() : existing?.summary ?? "";
     const importance = Math.max(1, Math.min(5, Math.round(input.importance ?? existing?.importance ?? 3)));
     const status = input.status ?? existing?.status ?? "active";
     const source = input.source ?? existing?.source ?? "agent";
-    const sourcePath = input.sourcePath !== void 0 ? input.sourcePath : existing?.sourcePath ?? null;
+    const rawSourcePath = input.sourcePath !== void 0 ? input.sourcePath : existing?.sourcePath ?? null;
+    const sourcePath = rawSourcePath ? path.normalize(rawSourcePath) : null;
     const mergedTags = input.tags ? Array.from(new Set(input.tags.map((t) => t.trim()).filter(Boolean))) : existing?.tags ?? [];
     let entityId;
     if (existing) {
@@ -476,18 +499,23 @@ var MemoryDatabase = class {
       );
       this.logActivity("create_entity", entityId, cleanName, `\u65B0\u5EFA\u8BB0\u5FC6\u8282\u70B9 [${entityType}]`, now);
     }
-    if (input.observations && input.observations.length > 0) {
-      const existingObs = new Set(
-        this.db.prepare("SELECT content FROM observations WHERE entity_id = ?").all(entityId).map((r) => r.content.trim())
-      );
-      const insertObs = this.db.prepare(
-        "INSERT INTO observations (id, entity_id, content, category, created_at) VALUES (?, ?, ?, ?, ?)"
-      );
-      for (const obs of input.observations) {
-        const text = obs.trim();
-        if (!text || existingObs.has(text)) continue;
-        insertObs.run(makeId("obs"), entityId, text, "general", now);
-        existingObs.add(text);
+    if (input.observations) {
+      if (input.replaceObservations) {
+        this.db.prepare("DELETE FROM observations WHERE entity_id = ?").run(entityId);
+      }
+      if (input.observations.length > 0) {
+        const existingObs = new Set(
+          this.db.prepare("SELECT content FROM observations WHERE entity_id = ?").all(entityId).map((r) => r.content.trim())
+        );
+        const insertObs = this.db.prepare(
+          "INSERT INTO observations (id, entity_id, content, category, created_at) VALUES (?, ?, ?, ?, ?)"
+        );
+        for (const obs of input.observations) {
+          const text = obs.trim();
+          if (!text || existingObs.has(text)) continue;
+          insertObs.run(makeId("obs"), entityId, text, "general", now);
+          existingObs.add(text);
+        }
       }
     }
     this.reindexEntity(entityId);
@@ -1406,6 +1434,18 @@ async function gateRecallCandidates(query, candidates, cfg, projectHint) {
 import fs3 from "node:fs";
 import os from "node:os";
 import path3 from "node:path";
+function sameNormalizedPath(a, b) {
+  if (!a || !b) return false;
+  const na = path3.normalize(a.trim());
+  const nb = path3.normalize(b.trim());
+  return process.platform === "win32" ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+}
+function isHandoverMarkdownPath(filePath) {
+  if (!filePath) return false;
+  const base = path3.basename(filePath.trim());
+  if (!/\.md$/i.test(base)) return false;
+  return base.includes("\u6458\u8981") || base.includes("\u4EA4\u63A5");
+}
 function readTextSafe(filePath, maxChars = 16e3) {
   try {
     const stat = fs3.statSync(filePath);
@@ -1491,9 +1531,88 @@ function seedIfEmpty(db, workspacePaths = []) {
   syncAntigravityAssets(db, workspacePaths);
   db.setMeta("seeded_v1", "1");
 }
-function ingestHandoverInsights(db, filePath) {
+function upsertDeduplicatedHandoverAtom(db, params) {
+  const exact = db.getEntityByName(params.name);
+  if (exact) {
+    const sameSrc = exact.source === "sync" && sameNormalizedPath(exact.sourcePath, params.filePath);
+    const ent2 = db.upsertEntity({
+      id: exact.id,
+      name: exact.name,
+      entityType: sameSrc ? params.entityType : exact.entityType,
+      project: params.project,
+      summary: sameSrc ? params.summary : exact.summary || params.summary,
+      importance: Math.max(exact.importance, params.importance),
+      status: exact.status === "pinned" ? "pinned" : params.status,
+      source: sameSrc ? "sync" : exact.source,
+      sourcePath: sameSrc ? params.filePath : exact.sourcePath,
+      tags: Array.from(/* @__PURE__ */ new Set([...exact.tags, ...params.tags])),
+      observations: params.observations,
+      replaceObservations: sameSrc
+    });
+    return { id: ent2.id, merged: false };
+  }
+  const similar = db.findSimilarEntities(params.name, `${params.summary} ${params.observations.join(" ")}`, {
+    entityType: params.entityType,
+    project: params.project,
+    threshold: 0.62,
+    limit: 3
+  });
+  const matchedCandidate = similar.find((c) => {
+    const sameSrc = c.entity.source === "sync" && sameNormalizedPath(c.entity.sourcePath, params.filePath);
+    return sameSrc ? c.similarity >= 0.62 : c.similarity >= 0.7;
+  });
+  if (matchedCandidate) {
+    const target = matchedCandidate.entity;
+    const sameSrc = target.source === "sync" && sameNormalizedPath(target.sourcePath, params.filePath);
+    const ent2 = db.upsertEntity({
+      id: target.id,
+      name: sameSrc ? params.name : target.name,
+      entityType: sameSrc ? params.entityType : target.entityType,
+      project: target.project || params.project,
+      summary: sameSrc ? params.summary : target.summary || params.summary,
+      importance: Math.max(target.importance, params.importance),
+      status: target.status === "pinned" ? "pinned" : params.status,
+      source: sameSrc ? "sync" : target.source,
+      sourcePath: sameSrc ? params.filePath : target.sourcePath,
+      tags: Array.from(/* @__PURE__ */ new Set([...target.tags, ...params.tags])),
+      observations: sameSrc ? params.observations : [params.summary, ...params.observations].filter(Boolean),
+      replaceObservations: sameSrc
+    });
+    return { id: ent2.id, merged: true };
+  }
+  const ent = db.upsertEntity({
+    name: params.name,
+    entityType: params.entityType,
+    project: params.project,
+    summary: params.summary,
+    importance: params.importance,
+    status: params.status,
+    source: "sync",
+    sourcePath: params.filePath,
+    tags: params.tags,
+    observations: params.observations,
+    replaceObservations: true
+  });
+  return { id: ent.id, merged: false };
+}
+function applyInlineSupersedes(db, newEntityId, rawText) {
+  const matches = rawText.matchAll(/(?:\[|（|\()(?:取代|替代|supersedes)[：:]\s*([^\]）)]+)(?:\]|）|\))/gi);
+  for (const m of matches) {
+    const targets = m[1].split(/[、,，;；]/).map((s) => s.trim()).filter(Boolean);
+    for (const oldName of targets) {
+      try {
+        db.supersedeEntity(newEntityId, oldName, "\u4EA4\u63A5\u6458\u8981\u6F14\u8FDB\u53D6\u4EE3\u65E7\u7ED3\u8BBA");
+      } catch {
+      }
+    }
+  }
+}
+function ingestHandoverInsights(db, filePath, docEntityId) {
+  const touchedIds = /* @__PURE__ */ new Set();
+  let upsertedAtoms = 0;
+  let mergedSimilar = 0;
   const text = readTextSafe(filePath, 2e4);
-  if (!text) return;
+  if (!text) return { touchedIds, upsertedAtoms, mergedSimilar };
   const project = inferProjectFromText(filePath, text);
   const projectHubName = project === "Antigravity" ? "Antigravity \u5DE5\u5177\u94FE" : project;
   ensureProjectHub(
@@ -1510,21 +1629,24 @@ function ingestHandoverInsights(db, filePath) {
       if (!m) continue;
       const title = m[1].replace(/`/g, "").trim();
       const body = m[2].trim();
-      const ent = db.upsertEntity({
+      const res = upsertDeduplicatedHandoverAtom(db, {
         name: title,
         entityType: "pitfall",
         project: projectHubName,
         summary: body.slice(0, 180),
         importance: 4,
         status: "pinned",
-        source: "sync",
-        sourcePath: filePath,
+        filePath,
         tags: ["\u907F\u5751", projectHubName],
         observations: [body]
       });
+      touchedIds.add(res.id);
+      upsertedAtoms++;
+      if (res.merged) mergedSimilar++;
+      applyInlineSupersedes(db, res.id, line);
       try {
         db.upsertRelation({
-          from: ent.id,
+          from: res.id,
           to: projectHubName,
           relationType: "PART_OF",
           weight: 0.85,
@@ -1535,35 +1657,39 @@ function ingestHandoverInsights(db, filePath) {
     }
   }
   const docTitle = extractMarkdownTitle(text, path3.basename(filePath, ".md"));
+  const docTarget = docEntityId || db.resolveEntityId(docTitle);
   const subSections = text.split(/\n(?=###\s+)/);
   for (const rawSec of subSections.slice(1)) {
     const sec = rawSec.split(/\n#{1,2}\s+/)[0];
     const headerMatch = sec.match(/^###\s+(.+)/);
     if (!headerMatch) continue;
     const rawHeading = headerMatch[1].replace(/[`*]/g, "").trim();
-    const cleanHeading = rawHeading.replace(/^(?:\d+(?:\.\d+)*\.?\s+|[一二三四五六七八九十]+[、.．]\s*)/, "").trim();
+    const cleanHeading = rawHeading.replace(/^(?:\d+(?:\.\d+)*\.?\s+|[一二三四五六七八九十]+[、.．]\s*)/, "").replace(/(?:\[|（|\()(?:取代|替代|supersedes)[：:][^\]）)]+(?:\]|）|\))/gi, "").trim();
     if (cleanHeading.length < 3 || cleanHeading.length > 72) continue;
-    if (/^(?:下一步|待办|next steps|状态|目录|附录)/i.test(cleanHeading)) continue;
+    if (/^(?:下一步|待办|next steps|状态|目录|附录|原始日志|回查索引)/i.test(cleanHeading)) continue;
     const bodyLines = sec.split(/\r?\n/).slice(1).map((l) => l.trim()).filter((l) => /^[-*\d.]+\s+/.test(l)).map((l) => l.replace(/^[-*\d.]+\s+/, "").replace(/\*\*/g, "").replace(/`/g, "").trim()).filter((l) => l.length >= 12 && l.length <= 240);
     if (bodyLines.length < 2) continue;
     const isPaperSec = /论文|超图|实验|hyper|rag|方法|基线|模块/i.test(cleanHeading + " " + bodyLines[0]);
     const isPitfallSec = /坑|报错|乱码|失败|红线|冲突/i.test(cleanHeading);
     const eType = isPitfallSec ? "pitfall" : isPaperSec ? "paper" : "decision";
-    const atom = db.upsertEntity({
+    const res = upsertDeduplicatedHandoverAtom(db, {
       name: cleanHeading,
       entityType: eType,
       project: projectHubName,
       summary: bodyLines[0].slice(0, 175),
       importance: 4,
       status: "active",
-      source: "sync",
-      sourcePath: filePath,
+      filePath,
       tags: ["\u539F\u5B50\u6458\u8981", projectHubName],
       observations: bodyLines.slice(0, 6)
     });
+    touchedIds.add(res.id);
+    upsertedAtoms++;
+    if (res.merged) mergedSimilar++;
+    applyInlineSupersedes(db, res.id, sec);
     try {
       db.upsertRelation({
-        from: atom.id,
+        from: res.id,
         to: projectHubName,
         relationType: "PART_OF",
         weight: 0.84,
@@ -1572,10 +1698,10 @@ function ingestHandoverInsights(db, filePath) {
     } catch {
     }
     try {
-      if (db.resolveEntityId(docTitle)) {
+      if (docTarget) {
         db.upsertRelation({
-          from: atom.id,
-          to: docTitle,
+          from: res.id,
+          to: docTarget,
           relationType: "DOCUMENTS",
           weight: 0.72,
           description: "\u6E90\u81EA\u4EA4\u63A5\u6458\u8981\u5C0F\u8282"
@@ -1584,6 +1710,90 @@ function ingestHandoverInsights(db, filePath) {
     } catch {
     }
   }
+  return { touchedIds, upsertedAtoms, mergedSimilar };
+}
+function syncHandoverFile(db, filePath) {
+  const fullPath = path3.normalize(filePath.trim());
+  const content = readTextSafe(fullPath, 2e4);
+  if (content.length < 80) {
+    return { synced: false, docEntityId: null, project: "__global__", upsertedAtoms: 0, mergedSimilar: 0, archivedStale: 0 };
+  }
+  const projRaw = inferProjectFromText(fullPath, content);
+  const projectHubName = projRaw === "Antigravity" ? "Antigravity \u5DE5\u5177\u94FE" : projRaw;
+  if (projectHubName !== "__global__") {
+    ensureProjectHub(db, projectHubName, `${projectHubName} \u5DE5\u4F5C\u533A\u4E0E\u4EA4\u63A5\u6C89\u6DC0`, [projectHubName]);
+  }
+  const existingBySource = db.getEntitiesBySourcePath(fullPath);
+  const existingMainDoc = existingBySource.find(
+    (e) => e.entityType === "artifact" && e.tags.includes("handover")
+  );
+  const fileName = path3.basename(fullPath);
+  const parentName = path3.basename(path3.dirname(fullPath));
+  const title = extractMarkdownTitle(content, fileName.replace(/\.md$/i, ""));
+  const obs = extractBulletsAndHeadings(content, 8);
+  const isSummary = fileName.includes("\u6458\u8981");
+  const docEnt = db.upsertEntity({
+    id: existingMainDoc?.id,
+    name: title,
+    entityType: "artifact",
+    project: projectHubName,
+    summary: `\u5DE5\u4F5C\u533A\u6838\u5FC3\u4EA4\u63A5\u6458\u8981 (${parentName}/${fileName})`,
+    importance: isSummary ? 5 : 3,
+    status: isSummary ? "pinned" : "active",
+    source: "sync",
+    sourcePath: fullPath,
+    tags: ["handover", parentName],
+    observations: obs,
+    replaceObservations: true
+  });
+  if (projectHubName !== "__global__") {
+    try {
+      db.upsertRelation({
+        from: docEnt.id,
+        to: projectHubName,
+        relationType: "DOCUMENTS",
+        weight: 0.9,
+        description: "\u5DE5\u4F5C\u533A\u4EA4\u63A5\u6458\u8981\u4E0E\u6587\u6863"
+      });
+    } catch {
+    }
+    if (docEnt.status === "pinned") {
+      const siblingPinnedHandovers = db.getAllEntities().filter(
+        (e) => e.id !== docEnt.id && e.project === projectHubName && e.entityType === "artifact" && e.status === "pinned" && e.tags.includes("handover") && !sameNormalizedPath(e.sourcePath, fullPath)
+      );
+      for (const oldDoc of siblingPinnedHandovers) {
+        db.upsertEntity({
+          id: oldDoc.id,
+          name: oldDoc.name,
+          status: "active",
+          importance: 3,
+          source: oldDoc.source
+        });
+      }
+    }
+  }
+  const insights = ingestHandoverInsights(db, fullPath, docEnt.id);
+  let archivedStale = 0;
+  for (const prev of existingBySource) {
+    if (prev.id === docEnt.id) continue;
+    if (prev.source === "sync" && prev.status !== "archived" && !insights.touchedIds.has(prev.id)) {
+      db.upsertEntity({
+        id: prev.id,
+        name: prev.name,
+        status: "archived",
+        source: "sync"
+      });
+      archivedStale++;
+    }
+  }
+  return {
+    synced: true,
+    docEntityId: docEnt.id,
+    project: projectHubName,
+    upsertedAtoms: insights.upsertedAtoms,
+    mergedSimilar: insights.mergedSimilar,
+    archivedStale
+  };
 }
 function syncAntigravityAssets(db, workspacePaths = []) {
   const home = os.homedir();
@@ -1640,7 +1850,7 @@ function syncAntigravityAssets(db, workspacePaths = []) {
         entityType: "tool",
         project: "Antigravity \u5DE5\u5177\u94FE",
         summary: (manifest.description || `Antigravity \u5168\u5C40\u63D2\u4EF6 ${dir.name}`).slice(0, 220),
-        importance: ["memory-atlas"].includes(dir.name) ? 4 : 3,
+        importance: ["clean-typography", "context-hygiene", "partner-persona", "memory-atlas"].includes(dir.name) ? 4 : 3,
         status: "active",
         source: "sync",
         sourcePath: manifestPath,
@@ -1688,6 +1898,8 @@ function syncAntigravityAssets(db, workspacePaths = []) {
             });
             report.relationsCreated++;
           } catch {
+          }
+          if (dir.name === "partner-persona") {
           }
         }
       }
@@ -1764,6 +1976,14 @@ function syncAntigravityAssets(db, workspacePaths = []) {
         continue;
       }
       const fullPath = path3.join(root, f.name);
+      if (isHandoverMarkdownPath(fullPath)) {
+        const res = syncHandoverFile(db, fullPath);
+        if (res.synced) {
+          report.artifactsSynced++;
+          report.relationsCreated++;
+        }
+        continue;
+      }
       const content = readTextSafe(fullPath, 16e3);
       if (content.length < 80) continue;
       const projRaw = inferProjectFromText(fullPath, content);
@@ -1771,19 +1991,22 @@ function syncAntigravityAssets(db, workspacePaths = []) {
       if (projectHubName !== "__global__") {
         ensureProjectHub(db, projectHubName, `${projectHubName} \u5DE5\u4F5C\u533A\u4E0E\u4EA4\u63A5\u6C89\u6DC0`, [projectHubName]);
       }
+      const existingDoc = db.getEntitiesBySourcePath(fullPath).find((e) => e.entityType === "artifact");
       const title = extractMarkdownTitle(content, f.name.replace(/\.md$/i, ""));
       const obs = extractBulletsAndHeadings(content, 8);
       const docEnt = db.upsertEntity({
+        id: existingDoc?.id,
         name: title,
         entityType: "artifact",
         project: projectHubName,
         summary: `\u5DE5\u4F5C\u533A\u6838\u5FC3\u6587\u6863 (${path3.basename(root)}/${f.name})`,
-        importance: f.name.includes("\u6458\u8981") ? 5 : 3,
-        status: f.name.includes("\u6458\u8981") ? "pinned" : "active",
+        importance: 3,
+        status: "active",
         source: "sync",
         sourcePath: fullPath,
         tags: ["handover", path3.basename(root)],
-        observations: obs
+        observations: obs,
+        replaceObservations: true
       });
       report.artifactsSynced++;
       if (projectHubName !== "__global__") {
@@ -1798,9 +2021,6 @@ function syncAntigravityAssets(db, workspacePaths = []) {
           report.relationsCreated++;
         } catch {
         }
-      }
-      if (f.name.includes("\u6458\u8981") || f.name.includes("\u4EA4\u63A5")) {
-        ingestHandoverInsights(db, fullPath);
       }
     }
   }
@@ -1838,6 +2058,7 @@ function syncAntigravityAssets(db, workspacePaths = []) {
 
 // hooks/memory_hook.ts
 var TRIVIAL_INPUT_RE = /^(?:继续|好的|好|行|嗯|收到|谢谢|感谢|可以|没问题|明白了|了解|知道了|ok|okay|yes|no|sure|thanks|thx|continue|go|a|b|c|d|1|2|3|4|选[a-d1-4])[!！。.~～?？]*$/i;
+var STOP_COOLDOWN_TURNS = 6;
 function readStdin() {
   try {
     return fs4.readFileSync(0, "utf-8");
@@ -1847,6 +2068,25 @@ function readStdin() {
 }
 function getDataDir() {
   return process.env.PLUGIN_DATA || path4.join(os2.homedir(), ".gemini", "antigravity", "plugin_data", "memory-atlas");
+}
+function unquoteArg(val) {
+  if (val === void 0 || val === null) return "";
+  const raw = String(val).trim();
+  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed === "string") return parsed.trim();
+    } catch {
+      return raw.slice(1, -1).trim();
+    }
+  }
+  return raw;
+}
+function extractCleanUserRequest(raw) {
+  if (!raw) return "";
+  const m = raw.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i);
+  const body = m ? m[1] : raw;
+  return body.trim();
 }
 function loadHookState(statePath) {
   try {
@@ -1861,7 +2101,9 @@ function loadHookState(statePath) {
           normalized[k] = {
             lastQueryHash: String(o.lastQueryHash || ""),
             turn: Number(o.turn || 0),
-            injectedAtTurn: o.injectedAtTurn && typeof o.injectedAtTurn === "object" ? o.injectedAtTurn : {}
+            injectedAtTurn: o.injectedAtTurn && typeof o.injectedAtTurn === "object" ? o.injectedAtTurn : {},
+            lastMemoryWriteTurn: o.lastMemoryWriteTurn !== void 0 ? Number(o.lastMemoryWriteTurn) : void 0,
+            lastMemoryPromptTurn: o.lastMemoryPromptTurn !== void 0 ? Number(o.lastMemoryPromptTurn) : void 0
           };
         }
       }
@@ -1873,6 +2115,7 @@ function loadHookState(statePath) {
 }
 function saveHookState(statePath, state) {
   try {
+    fs4.mkdirSync(path4.dirname(statePath), { recursive: true });
     const keys = Object.keys(state);
     if (keys.length > 80) {
       for (const k of keys.slice(0, keys.length - 80)) delete state[k];
@@ -1894,6 +2137,109 @@ function isTrivialQuery(query) {
   if (TRIVIAL_INPUT_RE.test(q)) return true;
   return false;
 }
+function inspectLatestTurnTranscript(transcriptPath) {
+  const result = {
+    calledMemoryTool: false,
+    touchedHandoverDoc: false,
+    editedFiles: false,
+    finalModelResponse: ""
+  };
+  if (!transcriptPath) return result;
+  try {
+    if (!fs4.existsSync(transcriptPath)) return result;
+    const stat = fs4.statSync(transcriptPath);
+    if (!stat.isFile() || stat.size === 0) return result;
+    const readBytes = Math.min(stat.size, 48 * 1024);
+    const startOffset = Math.max(0, stat.size - readBytes);
+    const fd = fs4.openSync(transcriptPath, "r");
+    const buf = Buffer.alloc(readBytes);
+    fs4.readSync(fd, buf, 0, readBytes, startOffset);
+    fs4.closeSync(fd);
+    const text = buf.toString("utf-8");
+    const lines = text.split(/\r?\n/).filter(Boolean);
+    const cleanLines = startOffset > 0 ? lines.slice(1) : lines;
+    const parsed = [];
+    let lastUserIdx = -1;
+    for (let i = 0; i < cleanLines.length; i++) {
+      try {
+        const obj = JSON.parse(cleanLines[i]);
+        parsed.push(obj);
+        if (obj.type === "USER_INPUT") {
+          lastUserIdx = parsed.length - 1;
+        }
+      } catch {
+      }
+    }
+    const turnSlice = lastUserIdx >= 0 ? parsed.slice(lastUserIdx + 1) : parsed;
+    for (const step of turnSlice) {
+      const rawStep = JSON.stringify(step);
+      if (rawStep.includes("memory_remember") || rawStep.includes("memory_sync_workspace")) {
+        result.calledMemoryTool = true;
+      }
+      if (rawStep.includes("\u7CBE\u7B80\u4EA4\u63A5\u6458\u8981") && rawStep.includes(".md")) {
+        result.touchedHandoverDoc = true;
+      }
+      if (Array.isArray(step.tool_calls)) {
+        for (const tc of step.tool_calls) {
+          const n = String(tc.name || "").toLowerCase();
+          if (n === "write_file" || n === "edit_file" || n === "write_to_file" || n === "replace_file_content" || n === "multi_replace_file_content") {
+            result.editedFiles = true;
+          }
+        }
+      }
+      if (step.type === "PLANNER_RESPONSE" && typeof step.content === "string" && step.content.trim()) {
+        result.finalModelResponse = step.content.trim();
+      }
+    }
+  } catch {
+  }
+  return result;
+}
+function resolveHandoverPathFromToolCall(tc, workspacePaths = [], cwd = "") {
+  if (!tc) return null;
+  const args = tc.args ?? {};
+  const directCandidates = [
+    args.Path,
+    args.TargetFile,
+    args.path,
+    args.filePath,
+    args.target_file
+  ].map(unquoteArg).filter(Boolean);
+  for (const p of directCandidates) {
+    const resolved = path4.isAbsolute(p) ? p : path4.resolve(cwd || workspacePaths[0] || process.cwd(), p);
+    if (isHandoverMarkdownPath(resolved) && fs4.existsSync(resolved)) {
+      return path4.normalize(resolved);
+    }
+  }
+  const cmdLine = unquoteArg(args.CommandLine ?? args.command);
+  if (cmdLine && (cmdLine.includes("\u4EA4\u63A5") || cmdLine.includes("\u6458\u8981")) && cmdLine.includes(".md")) {
+    const roots = Array.from(new Set([...workspacePaths, cwd].filter(Boolean)));
+    const now = Date.now();
+    for (const r of roots) {
+      try {
+        if (!fs4.existsSync(r)) continue;
+        for (const entry of fs4.readdirSync(r, { withFileTypes: true })) {
+          if (!entry.isFile() || !isHandoverMarkdownPath(entry.name)) continue;
+          const full = path4.join(r, entry.name);
+          const mtime = fs4.statSync(full).mtimeMs;
+          if (now - mtime <= 15e3) {
+            return path4.normalize(full);
+          }
+        }
+      } catch {
+      }
+    }
+  }
+  return null;
+}
+function isMemoryWriteToolCall(tc) {
+  if (!tc) return false;
+  const name = String(tc.name || "").toLowerCase();
+  if (name.includes("memory_remember") || name.includes("memory_sync_workspace")) return true;
+  const args = tc.args ?? {};
+  const mcpTool = unquoteArg(args.ToolName ?? args.toolName).toLowerCase();
+  return mcpTool === "memory_remember" || mcpTool === "memory_sync_workspace";
+}
 async function main() {
   const raw = readStdin().trim();
   if (!raw) {
@@ -1907,11 +2253,106 @@ async function main() {
     process.stdout.write("{}");
     return;
   }
+  const event = input.hookEventName || "";
   const dataDir = getDataDir();
+  const statePath = path4.join(dataDir, "hook_state.json");
+  const convId = input.conversationId || "default";
+  if (event === "PostToolUse") {
+    if (input.error) {
+      process.stdout.write("{}");
+      return;
+    }
+    if (isMemoryWriteToolCall(input.toolCall)) {
+      const allStates = loadHookState(statePath);
+      const convState = allStates[convId] ?? { lastQueryHash: "", turn: 1, injectedAtTurn: {} };
+      convState.lastMemoryWriteTurn = Math.max(1, convState.turn);
+      convState.lastMemoryPromptTurn = convState.lastMemoryWriteTurn;
+      allStates[convId] = convState;
+      saveHookState(statePath, allStates);
+      process.stdout.write("{}");
+      return;
+    }
+    const handoverPath = resolveHandoverPathFromToolCall(input.toolCall, input.workspacePaths, input.cwd);
+    if (handoverPath) {
+      const db2 = new MemoryDatabase(dataDir);
+      try {
+        seedIfEmpty(db2, input.workspacePaths ?? []);
+        const res = syncHandoverFile(db2, handoverPath);
+        if (res.synced) {
+          db2.logActivity(
+            "sync",
+            res.docEntityId,
+            path4.basename(handoverPath),
+            `\u81EA\u52A8\u53BB\u91CD\u540C\u6B65\u4EA4\u63A5\u6458\u8981 (\u539F\u5B50\u8282\u70B9 ${res.upsertedAtoms} \xB7 \u8BED\u4E49\u5408\u5E76 ${res.mergedSimilar} \xB7 \u5F52\u6863\u65E7\u9879 ${res.archivedStale})`
+          );
+        }
+        const allStates = loadHookState(statePath);
+        const convState = allStates[convId] ?? { lastQueryHash: "", turn: 1, injectedAtTurn: {} };
+        convState.lastMemoryWriteTurn = Math.max(1, convState.turn);
+        convState.lastMemoryPromptTurn = convState.lastMemoryWriteTurn;
+        allStates[convId] = convState;
+        saveHookState(statePath, allStates);
+      } finally {
+        db2.close();
+      }
+    }
+    process.stdout.write("{}");
+    return;
+  }
+  if (event === "Stop") {
+    if (input.continuationActive || (input.executionNum ?? 0) > 0 || Boolean(input.error) || input.terminationReason && input.terminationReason !== "NO_TOOL_CALL") {
+      process.stdout.write(JSON.stringify({ decision: "allow" }));
+      return;
+    }
+    const userQuery = extractCleanUserRequest(input.lastUserInput || "");
+    if (!userQuery || userQuery.startsWith("/compact") || userQuery.startsWith("/memory-atlas")) {
+      process.stdout.write(JSON.stringify({ decision: "allow" }));
+      return;
+    }
+    const allStates = loadHookState(statePath);
+    const convState = allStates[convId] ?? { lastQueryHash: "", turn: 1, injectedAtTurn: {} };
+    const currentTurn = Math.max(1, convState.turn);
+    if (convState.lastMemoryWriteTurn === currentTurn || convState.lastMemoryPromptTurn === currentTurn) {
+      process.stdout.write(JSON.stringify({ decision: "allow" }));
+      return;
+    }
+    const turnSummary = inspectLatestTurnTranscript(input.transcriptPath);
+    if (turnSummary.calledMemoryTool || turnSummary.touchedHandoverDoc) {
+      convState.lastMemoryWriteTurn = currentTurn;
+      convState.lastMemoryPromptTurn = currentTurn;
+      allStates[convId] = convState;
+      saveHookState(statePath, allStates);
+      process.stdout.write(JSON.stringify({ decision: "allow" }));
+      return;
+    }
+    const explicitRememberCmd = /(?:记住|记下|记入|写入|存进|同步到).{0,10}(?:星图|记忆|memory)/i.test(userQuery) || /^(?:记住这个|把这(?:个|条)记下来)/.test(userQuery);
+    const isExploratoryQuestion = !explicitRememberCmd && (/[?？]$/.test(userQuery) || /(?:有什么方案|哪个效果好|怎么实现|讲讲|为什么|怎么弄|是什么|能不能|要不要|对不对|是吗|吗[?？]?$)/.test(
+      userQuery
+    ));
+    const explicitSignOff = !isExploratoryQuestion && /(?:就按这个(?:方案|思路|来|定|办)|拍板|定稿|以后(?:统一|都)(?:按|用)|定死用|最终就选)/.test(userQuery) && turnSummary.finalModelResponse.length >= 60;
+    const isTierS = explicitRememberCmd || explicitSignOff;
+    const turnsSincePrompt = convState.lastMemoryPromptTurn !== void 0 ? currentTurn - convState.lastMemoryPromptTurn : STOP_COOLDOWN_TURNS + 1;
+    const isTierA = !isExploratoryQuestion && turnsSincePrompt >= STOP_COOLDOWN_TURNS && turnSummary.editedFiles && turnSummary.finalModelResponse.length >= 120 && /(?:根因(?:是|在于)|踩坑|避坑|核心决策|架构升级|修复完成|实测通过|验证通过|闭环完成|最终参数|消融结果)/.test(
+      turnSummary.finalModelResponse
+    );
+    if (isTierS || isTierA) {
+      convState.lastMemoryPromptTurn = currentTurn;
+      allStates[convId] = convState;
+      saveHookState(statePath, allStates);
+      process.stdout.write(
+        JSON.stringify({
+          decision: "continue",
+          reason: '[Memory Atlas \u81EA\u52A8\u95ED\u73AF\u5B88\u95E8] \u68C0\u6D4B\u5230\u672C\u8F6E\u5DF2\u6709\u660E\u786E\u62CD\u677F\u7684\u65B9\u6848\u3001\u5DE5\u7A0B\u91CC\u7A0B\u7891\u6216\u5173\u952E\u907F\u5751\u7ED3\u8BBA\u5C1A\u672A\u5199\u5165\u661F\u56FE\u3002\u8BF7\u7ACB\u5373\u8C03\u7528\u4E00\u6B21 memory_remember\uFF08\u4F20 mergeSimilar: true \u81EA\u52A8\u8BED\u4E49\u53BB\u91CD\uFF1B\u82E5\u672C\u8F6E\u7ED3\u8BBA\u53D6\u4EE3\u4E86\u65E7\u65B9\u6848\uFF0C\u4F20 supersedes: ["\u65E7\u8282\u70B9\u540D\u79F0"] \u81EA\u52A8\u5F52\u6863\u65E7\u8BB0\u5FC6\uFF1B\u82E5\u8BC4\u4F30\u4EC5\u4E3A\u4E00\u6B21\u6027\u7410\u788E\u6539\u52A8\u65E0\u9700\u957F\u671F\u6C89\u6DC0\uFF0C\u76F4\u63A5\u4E00\u53E5\u8BDD\u8BF4\u660E\u8DF3\u8FC7\u5373\u53EF\uFF09\uFF0C\u5B8C\u6210\u540E\u7B80\u77ED\u6536\u5C3E\uFF0C\u5207\u52FF\u91CD\u590D\u524D\u6587\u56DE\u7B54\u3002'
+        })
+      );
+      return;
+    }
+    process.stdout.write(JSON.stringify({ decision: "allow" }));
+    return;
+  }
   const cfg = loadGateConfig(dataDir);
   const db = new MemoryDatabase(dataDir);
   seedIfEmpty(db, input.workspacePaths ?? []);
-  const event = input.hookEventName || "";
   const projectHint = detectProjectHint(input.workspacePaths, input.cwd);
   if (event === "SessionStart") {
     const all = db.getAllEntities().filter((e) => {
@@ -1955,15 +2396,13 @@ ${lines.join("\n")}
     return;
   }
   if (event === "PreInvocation") {
-    const query = (input.lastUserInput || "").trim();
+    const query = extractCleanUserRequest(input.lastUserInput || "");
     if (isTrivialQuery(query)) {
       db.close();
       process.stdout.write("{}");
       return;
     }
-    const convId = input.conversationId || "default";
     const qHash = crypto2.createHash("sha1").update(query).digest("hex").slice(0, 12);
-    const statePath = path4.join(dataDir, "hook_state.json");
     const allStates = loadHookState(statePath);
     const convState = allStates[convId] ?? {
       lastQueryHash: "",
