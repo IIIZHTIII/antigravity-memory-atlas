@@ -3,6 +3,7 @@ import {
   BarChart3,
   Brain,
   Download,
+  Filter,
   Moon,
   MoreHorizontal,
   Network,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   ENTITY_TYPE_META,
+  canonicalRootProject,
   type EntityStatus,
   type EntityType,
   type GatePublicConfig,
@@ -33,6 +35,7 @@ import { AnalyticsView } from './components/AnalyticsView';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { GateConfigModal } from './components/GateConfigModal';
 import { CleanSelect } from './components/CleanSelect';
+import { PALETTE_DARK, PALETTE_LIGHT } from './theme';
 
 type ViewMode = '3d' | '2d' | 'analytics';
 
@@ -52,6 +55,9 @@ const EMPTY_GRAPH: GraphPayload = {
     recentActivities: [],
   },
 };
+
+const FOCUS_PER_PROJECT_CAP = 8;
+const FOCUS_SINGLE_PROJECT_CAP = 44;
 
 export const AppRoot: React.FC = () => {
   const [graph, setGraph] = useState<GraphPayload>(EMPTY_GRAPH);
@@ -79,12 +85,17 @@ export const AppRoot: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('active_pinned');
+  const [viewLayer, setViewLayer] = useState<'backbone' | 'all'>('backbone');
+  const [timeWindow, setTimeWindow] = useState<'all' | '7d' | '30d'>('all');
+  const [onlyOrphans, setOnlyOrphans] = useState<boolean>(false);
 
-  // Persisted UI preferences
+  // Popovers & persisted preferences
+  const [showFilterPop, setShowFilterPop] = useState(false);
+  const filterPopRef = useRef<HTMLDivElement | null>(null);
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>({});
   const manualThemeRef = useRef(false);
 
-  // Selection history stack (inspired by mjherich/memory-visualizer)
+  // Selection history stack
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState<number>(-1);
 
@@ -195,6 +206,12 @@ export const AppRoot: React.FC = () => {
             if (!fresh?.initialView && p.view) {
               setView(p.view);
             }
+            if (p.viewLayer === 'backbone' || p.viewLayer === 'all') {
+              setViewLayer(p.viewLayer);
+            }
+            if (p.timeWindow === 'all' || p.timeWindow === '7d' || p.timeWindow === '30d') {
+              setTimeWindow(p.timeWindow);
+            }
           }
           if (mounted && fresh) applyIncomingGraph(fresh);
           if (mounted && gateRes?.config) setGateConfig(gateRes.config);
@@ -207,12 +224,11 @@ export const AppRoot: React.FC = () => {
     };
   }, [applyIncomingGraph]);
 
-  // Apply appearance attribute to root document
   useEffect(() => {
     document.documentElement.setAttribute('data-appearance', appearance);
   }, [appearance]);
 
-  // Global keyboard shortcuts: Ctrl+K / / focuses search, Esc cleanly dismisses overlays & drawer
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -236,6 +252,8 @@ export const AppRoot: React.FC = () => {
         if (searchOpen) {
           setSearchOpen(false);
           searchInputRef.current?.blur();
+        } else if (showFilterPop) {
+          setShowFilterPop(false);
         } else if (showMoreMenu) {
           setShowMoreMenu(false);
         } else if (consolidatePairs !== null) {
@@ -259,6 +277,7 @@ export const AppRoot: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     searchOpen,
+    showFilterPop,
     showMoreMenu,
     consolidatePairs,
     showGateModal,
@@ -270,7 +289,7 @@ export const AppRoot: React.FC = () => {
     selectEntityById,
   ]);
 
-  // Outside-click dismiss for search dropdown & overflow menu
+  // Outside-click dismiss
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {
       const t = e.target as Node;
@@ -280,12 +299,15 @@ export const AppRoot: React.FC = () => {
       if (showMoreMenu && moreMenuRef.current && !moreMenuRef.current.contains(t)) {
         setShowMoreMenu(false);
       }
+      if (showFilterPop && filterPopRef.current && !filterPopRef.current.contains(t)) {
+        setShowFilterPop(false);
+      }
     };
     document.addEventListener('mousedown', onDocDown);
     return () => document.removeEventListener('mousedown', onDocDown);
-  }, [searchOpen, showMoreMenu]);
+  }, [searchOpen, showMoreMenu, showFilterPop]);
 
-  // Debounced hybrid search with structured dropdown results
+  // Debounced hybrid search
   useEffect(() => {
     const q = searchText.trim();
     if (!q) {
@@ -331,17 +353,153 @@ export const AppRoot: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [searchText, caps.connected, graph.entities]);
 
-  // Filtered entities & relations
-  const filteredEntities = useMemo(() => {
+  // Full active degree map
+  const activeDegreeMap = useMemo(() => {
+    const activeIds = new Set(graph.entities.filter((e) => e.status !== 'archived').map((e) => e.id));
+    const deg = new Map<string, number>();
+    for (const r of graph.relations) {
+      if (!activeIds.has(r.fromId) || !activeIds.has(r.toId)) continue;
+      deg.set(r.fromId, (deg.get(r.fromId) ?? 0) + 1);
+      deg.set(r.toId, (deg.get(r.toId) ?? 0) + 1);
+    }
+    return deg;
+  }, [graph.entities, graph.relations]);
+
+  // 1-hop neighbors of the currently selected node so Focus mode never hides selected context
+  const selectedNeighborIds = useMemo(() => {
+    const set = new Set<string>();
+    if (!selectedId) return set;
+    set.add(selectedId);
+    for (const r of graph.relations) {
+      if (r.fromId === selectedId) set.add(r.toId);
+      else if (r.toId === selectedId) set.add(r.fromId);
+    }
+    return set;
+  }, [graph.relations, selectedId]);
+
+  const orphanCount = useMemo(
+    () =>
+      graph.entities.filter(
+        (e) => e.status !== 'archived' && e.entityType !== 'project' && (activeDegreeMap.get(e.id) ?? 0) === 0
+      ).length,
+    [graph.entities, activeDegreeMap]
+  );
+
+  // Active total counts per canonical root project (for hub badges & sorted project selector)
+  const projectTotals = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const e of graph.entities) {
+      if (e.status === 'archived') continue;
+      const rk = canonicalRootProject(e.project);
+      counts[rk] = (counts[rk] ?? 0) + 1;
+    }
+    return counts;
+  }, [graph.entities]);
+
+  // Canonical root project list sorted by active volume descending
+  const projectList = useMemo(() => {
+    const allRoots = new Set(graph.entities.map((e) => canonicalRootProject(e.project)));
+    return Array.from(allRoots).sort((a, b) => {
+      const diff = (projectTotals[b] ?? 0) - (projectTotals[a] ?? 0);
+      return diff !== 0 ? diff : a.localeCompare(b);
+    });
+  }, [graph.entities, projectTotals]);
+
+  // Base scope before Focus cap & Type chip (matches status, project, time window, orphan toggle)
+  const baseScopedEntities = useMemo(() => {
+    const nowMs = Date.now();
+    const windowMs =
+      timeWindow === '7d' ? 7 * 86400_000 : timeWindow === '30d' ? 30 * 86400_000 : 0;
     return graph.entities.filter((e) => {
       if (statusFilter === 'active_pinned' && e.status === 'archived') return false;
       if (statusFilter === 'pinned' && e.status !== 'pinned') return false;
       if (statusFilter === 'archived' && e.status !== 'archived') return false;
-      if (typeFilter !== 'all' && e.entityType !== typeFilter) return false;
-      if (projectFilter !== 'all' && e.project !== projectFilter) return false;
+      if (projectFilter !== 'all') {
+        const rk = canonicalRootProject(e.project);
+        if (e.project !== projectFilter && rk !== projectFilter) return false;
+      }
+      if (windowMs > 0 && e.entityType !== 'project' && e.id !== selectedId && !searchHitIds.has(e.id)) {
+        const ts = new Date(e.updatedAt).getTime();
+        if (Number.isFinite(ts) && nowMs - ts > windowMs) return false;
+      }
+      if (onlyOrphans) {
+        return e.entityType !== 'project' && (activeDegreeMap.get(e.id) ?? 0) === 0;
+      }
       return true;
     });
-  }, [graph.entities, statusFilter, typeFilter, projectFilter]);
+  }, [graph.entities, statusFilter, projectFilter, timeWindow, onlyOrphans, activeDegreeMap, selectedId, searchHitIds]);
+
+  // Balanced Focus Layer: per-project top-K salient memories so global overview stays serene (~45-55 nodes)
+  const focusSubsetActive =
+    viewLayer === 'backbone' && statusFilter !== 'archived' && typeFilter === 'all' && !onlyOrphans;
+
+  const scopedEntities = useMemo(() => {
+    if (!focusSubsetActive) return baseScopedEntities;
+
+    const nowMs = Date.now();
+    const salience = (e: MemoryEntity): number => {
+      let sc = 0;
+      if (e.status === 'pinned') sc += 80;
+      if (e.source === 'manual') sc += 45;
+      else if (e.source === 'agent') sc += 32;
+      else if (e.source === 'import') sc += 20;
+      if (e.entityType === 'decision' || e.entityType === 'paper' || e.entityType === 'preference') sc += 14;
+      if (e.entityType === 'rule' || e.entityType === 'tool') sc -= 28;
+      if (e.entityType === 'pitfall' && e.source === 'sync') sc -= 24;
+      sc += (e.importance || 3) * 9;
+      sc += Math.min(e.accessCount || 0, 12) * 3;
+      sc += Math.min(activeDegreeMap.get(e.id) ?? 0, 8) * 2.5;
+      const ts = new Date(e.updatedAt).getTime();
+      if (Number.isFinite(ts)) {
+        const ageDays = Math.max(0, (nowMs - ts) / 86400_000);
+        sc += Math.exp(-ageDays / 21) * 14;
+      }
+      return sc;
+    };
+
+    const keptIds = new Set<string>();
+    const byRoot = new Map<string, MemoryEntity[]>();
+    for (const e of baseScopedEntities) {
+      if (
+        e.entityType === 'project' ||
+        e.id === selectedId ||
+        selectedNeighborIds.has(e.id) ||
+        searchHitIds.has(e.id)
+      ) {
+        keptIds.add(e.id);
+      }
+      const rk = canonicalRootProject(e.project);
+      const list = byRoot.get(rk) ?? [];
+      list.push(e);
+      byRoot.set(rk, list);
+    }
+
+    const cap = projectFilter === 'all' ? FOCUS_PER_PROJECT_CAP : FOCUS_SINGLE_PROJECT_CAP;
+    for (const list of byRoot.values()) {
+      const nonHubs = list
+        .filter((e) => e.entityType !== 'project')
+        .sort((a, b) => salience(b) - salience(a));
+      for (const item of nonHubs.slice(0, cap)) {
+        keptIds.add(item.id);
+      }
+    }
+
+    return baseScopedEntities.filter((e) => keptIds.has(e.id));
+  }, [baseScopedEntities, focusSubsetActive, activeDegreeMap, selectedId, selectedNeighborIds, searchHitIds, projectFilter]);
+
+  // Type counts reflect the full base scope so users can pick ANY type (including tools/rules/pitfalls) cleanly
+  const baseTypeCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const e of baseScopedEntities) {
+      counts[e.entityType] = (counts[e.entityType] ?? 0) + 1;
+    }
+    return counts;
+  }, [baseScopedEntities]);
+
+  const filteredEntities = useMemo(() => {
+    if (typeFilter === 'all') return scopedEntities;
+    return baseScopedEntities.filter((e) => e.entityType === typeFilter);
+  }, [scopedEntities, baseScopedEntities, typeFilter]);
 
   const filteredEntityIdSet = useMemo(
     () => new Set(filteredEntities.map((e) => e.id)),
@@ -360,6 +518,49 @@ export const AppRoot: React.FC = () => {
     () => graph.entities.find((e) => e.id === selectedId) ?? null,
     [graph.entities, selectedId]
   );
+
+  const activeFilterCount =
+    (typeFilter !== 'all' ? 1 : 0) +
+    (statusFilter !== 'active_pinned' ? 1 : 0) +
+    (timeWindow !== 'all' ? 1 : 0) +
+    (onlyOrphans ? 1 : 0);
+
+  // Lazy-hydrate full observations for selected entity
+  useEffect(() => {
+    if (!caps.connected || !selectedId || !selectedEntity) return;
+    if (selectedEntity.observations.length > 0 || (selectedEntity.observationCount ?? 0) === 0) return;
+    let cancelled = false;
+    void mcpBridge
+      .callTool<{ entity?: MemoryEntity | null }>('app_get_graph', { entityId: selectedId })
+      .then((res) => {
+        if (cancelled || !res?.entity) return;
+        const full = res.entity;
+        setGraph((prev) => ({
+          ...prev,
+          entities: prev.entities.map((e) =>
+            e.id === full.id ? { ...full, observationCount: full.observations.length } : e
+          ),
+        }));
+      })
+      .catch(() => null);
+    return () => {
+      cancelled = true;
+    };
+  }, [caps.connected, selectedId, selectedEntity]);
+
+  const applyGraphWithHydratedEntity = useCallback((nextGraph?: GraphPayload, hydrated?: MemoryEntity | null) => {
+    if (!nextGraph) return;
+    if (!hydrated) {
+      setGraph(nextGraph);
+      return;
+    }
+    setGraph({
+      ...nextGraph,
+      entities: nextGraph.entities.map((e) =>
+        e.id === hydrated.id ? { ...hydrated, observationCount: hydrated.observations.length } : e
+      ),
+    });
+  }, []);
 
   // Server mutations
   const handleSync = async () => {
@@ -387,7 +588,7 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleUpdateEntity = async (patch: Partial<MemoryEntity> & { id: string; name: string }) => {
-    const res = await mcpBridge.callTool<{ graph: GraphPayload }>('app_upsert_entity', {
+    const res = await mcpBridge.callTool<{ entity?: MemoryEntity; graph: GraphPayload }>('app_upsert_entity', {
       id: patch.id,
       name: patch.name,
       entityType: patch.entityType,
@@ -397,7 +598,7 @@ export const AppRoot: React.FC = () => {
       status: patch.status,
       tags: patch.tags,
     });
-    if (res?.graph) setGraph(res.graph);
+    applyGraphWithHydratedEntity(res?.graph, res?.entity);
     showToast(`已保存「${patch.name}」`);
   };
 
@@ -410,19 +611,20 @@ export const AppRoot: React.FC = () => {
   };
 
   const handleAddObservation = async (entityId: string, content: string) => {
-    const res = await mcpBridge.callTool<{ graph: GraphPayload }>('app_add_observation', {
+    const res = await mcpBridge.callTool<{ entity?: MemoryEntity; graph: GraphPayload }>('app_add_observation', {
       entityId,
       content,
     });
-    if (res?.graph) setGraph(res.graph);
+    applyGraphWithHydratedEntity(res?.graph, res?.entity);
     showToast('已追加观察记录并重建检索索引');
   };
 
   const handleDeleteObservation = async (observationId: string) => {
-    const res = await mcpBridge.callTool<{ graph: GraphPayload }>('app_delete_observation', {
+    const res = await mcpBridge.callTool<{ entity?: MemoryEntity; graph: GraphPayload }>('app_delete_observation', {
       observationId,
+      entityId: selectedId ?? undefined,
     });
-    if (res?.graph) setGraph(res.graph);
+    applyGraphWithHydratedEntity(res?.graph, res?.entity);
   };
 
   const handleCreateRelation = async (from: string, to: string, relationType: string, weight: number) => {
@@ -510,15 +712,41 @@ export const AppRoot: React.FC = () => {
     try {
       const res = await mcpBridge.callTool<{
         pairs: { entityA: MemoryEntity; entityB: MemoryEntity; similarity: number }[];
-      }>('app_consolidate', { action: 'inspect', threshold: 0.68 });
+      }>('app_consolidate', { action: 'inspect', threshold: 0.62 });
       const pairs = res?.pairs ?? [];
+      setConsolidatePairs(pairs);
       if (pairs.length === 0) {
-        showToast('图谱很干净，未发现高相似重复碎片');
-      } else {
-        setConsolidatePairs(pairs);
+        showToast('未发现高相似重复碎片，可点「一键织网」收容孤岛与补全语义边');
       }
     } catch (e) {
       showToast(`查重失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setConsolidating(false);
+    }
+  };
+
+  const handleWeaveGraph = async () => {
+    setShowMoreMenu(false);
+    if (!caps.connected) {
+      showToast('当前为离线预览模式');
+      return;
+    }
+    setConsolidating(true);
+    try {
+      const res = await mcpBridge.callTool<{
+        ok: boolean;
+        weave?: { anchoredOrphans: number; peerEdgesCreated: number; remainingOrphans: number };
+        pairs?: { entityA: MemoryEntity; entityB: MemoryEntity; similarity: number }[];
+        graph?: GraphPayload;
+      }>('app_consolidate', { action: 'weave', threshold: 0.42 });
+      if (res?.graph) setGraph(res.graph);
+      if (res?.pairs && consolidatePairs !== null) setConsolidatePairs(res.pairs);
+      const w = res?.weave;
+      if (w) {
+        showToast(`织网完成：收容孤岛 ${w.anchoredOrphans} 个 · 补全语义边 ${w.peerEdgesCreated} 条`);
+      }
+    } catch (e) {
+      showToast(`织网失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setConsolidating(false);
     }
@@ -531,7 +759,7 @@ export const AppRoot: React.FC = () => {
         ok: boolean;
         pairs?: { entityA: MemoryEntity; entityB: MemoryEntity; similarity: number }[];
         graph?: GraphPayload;
-      }>('app_consolidate', { action: 'merge', keep: keepId, drop: dropId, threshold: 0.68 });
+      }>('app_consolidate', { action: 'merge', keep: keepId, drop: dropId, threshold: 0.62 });
       if (res?.graph) setGraph(res.graph);
       const nextPairs = res?.pairs ?? [];
       setConsolidatePairs(nextPairs.length > 0 ? nextPairs : null);
@@ -543,7 +771,42 @@ export const AppRoot: React.FC = () => {
     }
   };
 
+  const handleSupersedePair = async (newerId: string, olderId: string, newerName: string) => {
+    setConsolidating(true);
+    try {
+      const res = await mcpBridge.callTool<{
+        ok: boolean;
+        pairs?: { entityA: MemoryEntity; entityB: MemoryEntity; similarity: number }[];
+        graph?: GraphPayload;
+      }>('app_consolidate', { action: 'supersede', newer: newerId, older: olderId, threshold: 0.62 });
+      if (res?.graph) setGraph(res.graph);
+      const nextPairs = res?.pairs ?? [];
+      setConsolidatePairs(nextPairs.length > 0 ? nextPairs : null);
+      showToast(`已建立 SUPERSEDES 演化边并归档旧版，保留「${newerName}」`);
+    } catch (e) {
+      showToast(`取代操作失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setConsolidating(false);
+    }
+  };
+
+  const handleDrillProject = useCallback((rootProject: string) => {
+    setProjectFilter(rootProject);
+    setOnlyOrphans(false);
+    setTypeFilter('all');
+    selectEntityById(null);
+    showToast(`已进入项目「${rootProject === '__global__' ? '全局共享' : rootProject}」`);
+  }, [selectEntityById, showToast]);
+
   const handleJumpSearchResult = (entity: MemoryEntity) => {
+    if (entity.status === 'archived' && statusFilter !== 'all' && statusFilter !== 'archived') {
+      setStatusFilter('all');
+    }
+    if (onlyOrphans) setOnlyOrphans(false);
+    if (typeFilter !== 'all' && entity.entityType !== typeFilter) setTypeFilter('all');
+    if (projectFilter !== 'all' && canonicalRootProject(entity.project) !== projectFilter) {
+      setProjectFilter('all');
+    }
     if (view === 'analytics') {
       setView('3d');
       persistPrefs({ view: '3d' });
@@ -590,40 +853,55 @@ export const AppRoot: React.FC = () => {
     persistPrefs({ appearance: next });
   };
 
-  const projectList = useMemo(() => {
-    return Array.from(new Set(graph.entities.map((e) => e.project))).sort();
-  }, [graph.entities]);
+  const handleSwitchLayer = (next: 'backbone' | 'all') => {
+    setOnlyOrphans(false);
+    setViewLayer(next);
+    persistPrefs({ viewLayer: next });
+  };
+
+  const resetSubFilters = () => {
+    setTypeFilter('all');
+    setStatusFilter('active_pinned');
+    setTimeWindow('all');
+    setOnlyOrphans(false);
+    persistPrefs({ timeWindow: 'all' });
+  };
+
+  const activePalette = appearance === 'light' ? PALETTE_LIGHT : PALETTE_DARK;
 
   return (
     <div className="ma-shell">
-      {/* Top Command Bar */}
+      {/* Row 1: Ultra-Clean Command Bar */}
       <header className="ma-topbar">
-        <div className="ma-brand">
-          <span className="ma-brand-dot" />
-          <span>记忆星图</span>
+        <div className="ma-brand" title="Memory Atlas 记忆星图">
+          <span className="ma-brand-mark" />
+          <span className="ma-brand-text">记忆星图</span>
         </div>
 
         <div className="ma-segmented">
           <button
             className={`ma-seg-btn ${view === '3d' ? 'active' : ''}`}
             onClick={() => handleSwitchView('3d')}
+            title="3D 星图视图"
           >
             <Brain size={13} />
-            3D 星图
+            <span>3D</span>
           </button>
           <button
             className={`ma-seg-btn ${view === '2d' ? 'active' : ''}`}
             onClick={() => handleSwitchView('2d')}
+            title="2D 知识图谱"
           >
             <Network size={13} />
-            2D 图谱
+            <span>2D</span>
           </button>
           <button
             className={`ma-seg-btn ${view === 'analytics' ? 'active' : ''}`}
             onClick={() => handleSwitchView('analytics')}
+            title="记忆统计仪表盘"
           >
             <BarChart3 size={13} />
-            仪表盘
+            <span>统计</span>
           </button>
         </div>
 
@@ -653,7 +931,7 @@ export const AppRoot: React.FC = () => {
               <X size={12} />
             </button>
           ) : (
-            <span className="ma-kbd-hint">Ctrl K</span>
+            <span className="ma-kbd-hint">⌘K</span>
           )}
 
           {searchOpen && searchText.trim() && (
@@ -662,7 +940,7 @@ export const AppRoot: React.FC = () => {
                 <div className="ma-search-empty">未找到与「{searchText.trim()}」相关的记忆</div>
               ) : (
                 searchResults.map((item, idx) => {
-                  const meta = ENTITY_TYPE_META[item.entity.entityType] ?? ENTITY_TYPE_META.concept;
+                  const dotCol = activePalette[item.entity.entityType] ?? ENTITY_TYPE_META.concept.color;
                   return (
                     <button
                       key={item.entity.id}
@@ -672,7 +950,7 @@ export const AppRoot: React.FC = () => {
                       onClick={() => handleJumpSearchResult(item.entity)}
                     >
                       <div className="ma-search-item-top">
-                        <span className="ma-chip-dot" style={{ background: meta.color }} />
+                        <span className="ma-chip-dot" style={{ background: dotCol }} />
                         <span className="ma-search-item-name">{item.entity.name}</span>
                         <span className="ma-search-item-proj">
                           {item.entity.project === '__global__' ? '全局' : item.entity.project}
@@ -689,25 +967,22 @@ export const AppRoot: React.FC = () => {
 
         <div className="ma-actions">
           <button
-            className="ma-btn"
+            className={`ma-btn ma-gate-btn ${gateConfig.provider !== 'off' ? 'on' : ''}`}
             onClick={() => setShowGateModal(true)}
             title="配置 BGE / Rerank / Jev 记忆门控引擎"
-            style={{
-              borderColor:
-                gateConfig.provider !== 'off' ? 'var(--ma-success)' : undefined,
-              color: gateConfig.provider !== 'off' ? 'var(--ma-success)' : undefined,
-            }}
           >
             <Zap size={12} />
-            {gateConfig.provider === 'off'
-              ? '本地'
-              : gateConfig.provider === 'rerank'
-                ? gateConfig.baseUrl.includes('127.0.0.1') || gateConfig.baseUrl.includes('localhost')
-                  ? 'BGE本地'
-                  : 'Rerank'
-                : gateConfig.provider === 'systemone'
-                  ? 'Jev'
-                  : 'JSON'}
+            <span className="ma-hide-xs">
+              {gateConfig.provider === 'off'
+                ? '本地'
+                : gateConfig.provider === 'rerank'
+                  ? gateConfig.baseUrl.includes('127.0.0.1') || gateConfig.baseUrl.includes('localhost')
+                    ? 'BGE'
+                    : 'Rerank'
+                  : gateConfig.provider === 'systemone'
+                    ? 'Jev'
+                    : 'JSON'}
+            </span>
           </button>
           <button
             className="ma-btn ma-btn-primary"
@@ -715,7 +990,7 @@ export const AppRoot: React.FC = () => {
             title="新建长期记忆节点"
           >
             <Plus size={13} />
-            新建
+            <span className="ma-hide-xs">新建</span>
           </button>
           <button
             className="ma-btn ma-btn-icon"
@@ -728,7 +1003,7 @@ export const AppRoot: React.FC = () => {
           <button
             className="ma-btn ma-btn-icon"
             onClick={handleToggleAppearance}
-            title="切换暗色 / 浅色界面（自动记住）"
+            title="切换浅色 / 暗色界面"
           >
             {appearance === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
           </button>
@@ -737,12 +1012,23 @@ export const AppRoot: React.FC = () => {
             <button
               className={`ma-btn ma-btn-icon ${showMoreMenu ? 'active' : ''}`}
               onClick={() => setShowMoreMenu((v) => !v)}
-              title="更多工具（查重整合 / 导入 / 导出）"
+              title="更多工具（织网 / 查重 / 导入 / 导出）"
             >
               <MoreHorizontal size={14} />
             </button>
             {showMoreMenu && (
               <div className="ma-more-menu" role="menu">
+                <button
+                  type="button"
+                  className="ma-cselect-item"
+                  disabled={consolidating}
+                  onClick={() => void handleWeaveGraph()}
+                >
+                  <span className="ma-cselect-item-main">
+                    <Network size={13} style={{ color: activePalette.artifact }} />
+                    <span>一键织网（收孤岛 + 补边）</span>
+                  </span>
+                </button>
                 <button
                   type="button"
                   className="ma-cselect-item"
@@ -786,87 +1072,270 @@ export const AppRoot: React.FC = () => {
         </div>
       </header>
 
-      {/* Filter & Telemetry Row */}
-      <div className="ma-filterbar">
-        <div className="ma-chip-row">
-          <button
-            className={`ma-chip ${typeFilter === 'all' ? 'active' : ''}`}
-            onClick={() => setTypeFilter('all')}
-          >
-            全部
-          </button>
-          {Object.entries(ENTITY_TYPE_META).map(([k, m]) => {
-            const cnt = graph.stats.typeCounts[k] ?? 0;
-            if (cnt === 0) return null;
-            return (
-              <button
-                key={k}
-                className={`ma-chip ${typeFilter === k ? 'active' : ''}`}
-                onClick={() => setTypeFilter(typeFilter === k ? 'all' : k)}
-              >
-                <span className="ma-chip-dot" style={{ background: m.color }} />
-                <span>{m.label}</span>
-                <span className="ma-chip-cnt">{cnt}</span>
-              </button>
-            );
-          })}
-        </div>
+      {/* Row 2: Serene Slim Context Strip (Graph views only — zero chip clutter!) */}
+      {view !== 'analytics' && (
+        <div className="ma-contextbar">
+          <div className="ma-mini-seg" role="group" aria-label="视图层级">
+            <button
+              type="button"
+              className={`ma-mini-seg-btn ${viewLayer === 'backbone' && !onlyOrphans ? 'active' : ''}`}
+              onClick={() => handleSwitchLayer('backbone')}
+              title="焦点视图：每个项目精选核心枢纽与高价值记忆（双击项目可下钻展开）"
+            >
+              焦点
+            </button>
+            <button
+              type="button"
+              className={`ma-mini-seg-btn ${viewLayer === 'all' && !onlyOrphans ? 'active' : ''}`}
+              onClick={() => handleSwitchLayer('all')}
+              title="全量视图：展开所有活跃记忆与自动同步节点"
+            >
+              全量
+            </button>
+          </div>
 
-        <CleanSelect
-          size="sm"
-          value={projectFilter}
-          onChange={setProjectFilter}
-          options={[
-            { value: 'all', label: '所有项目' },
-            ...projectList.map((p) => ({
-              value: p,
-              label: p === '__global__' ? '全局共享' : p,
-            })),
-          ]}
-        />
+          <CleanSelect
+            size="sm"
+            value={projectFilter}
+            onChange={(v) => {
+              setProjectFilter(v);
+              setOnlyOrphans(false);
+            }}
+            minMenuWidth={185}
+            options={[
+              { value: 'all', label: '所有项目', hint: String(graph.entities.filter((e) => e.status !== 'archived').length) },
+              ...projectList.map((p) => ({
+                value: p,
+                label: p === '__global__' ? '全局共享' : p,
+                hint: projectTotals[p] ? String(projectTotals[p]) : undefined,
+              })),
+            ]}
+          />
 
-        <CleanSelect
-          size="sm"
-          value={statusFilter}
-          onChange={setStatusFilter}
-          options={[
-            { value: 'active_pinned', label: '活跃与置顶' },
-            { value: 'pinned', label: '仅置顶', dot: '#fbbf24' },
-            { value: 'all', label: '含已归档' },
-            { value: 'archived', label: '仅已归档', dot: '#94a3b8' },
-          ]}
-        />
+          <div ref={filterPopRef} style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className={`ma-ctx-btn ${showFilterPop || activeFilterCount > 0 ? 'active' : ''}`}
+              onClick={() => setShowFilterPop((v) => !v)}
+              title="按类型、状态、时间窗口筛选"
+            >
+              <Filter size={11.5} />
+              <span>筛选</span>
+              {activeFilterCount > 0 && <span className="ma-ctx-badge">{activeFilterCount}</span>}
+            </button>
 
-        <div className="ma-hud-stats">
-          <span>
-            <strong>{filteredEntities.length}</strong> 节点
-          </span>
-          <span>
-            <strong>{filteredRelations.length}</strong> 突触
-          </span>
-          {searchText.trim() && (
-            <span style={{ color: '#fbbf24' }}>
-              命中 <strong>{searchHitIds.size}</strong>
-            </span>
+            {showFilterPop && (
+              <div className="ma-filter-popover">
+                <div className="ma-filter-section">
+                  <div className="ma-filter-sec-head">
+                    <span>记忆类型</span>
+                    {typeFilter !== 'all' && (
+                      <button
+                        type="button"
+                        className="ma-link-reset"
+                        onClick={() => setTypeFilter('all')}
+                      >
+                        全部
+                      </button>
+                    )}
+                  </div>
+                  <div className="ma-filter-grid">
+                    {Object.entries(ENTITY_TYPE_META).map(([k, m]) => {
+                      const cnt = baseTypeCounts[k] ?? 0;
+                      if (cnt === 0) return null;
+                      const dotCol = activePalette[k] ?? m.color;
+                      const isOn = typeFilter === k;
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          className={`ma-filter-pill ${isOn ? 'active' : ''}`}
+                          onClick={() => {
+                            setOnlyOrphans(false);
+                            setTypeFilter(isOn ? 'all' : k);
+                          }}
+                        >
+                          <span className="ma-chip-dot" style={{ background: dotCol }} />
+                          <span className="ma-filter-pill-lbl">{m.label}</span>
+                          <span className="ma-chip-cnt">{cnt}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="ma-filter-section">
+                  <div className="ma-filter-sec-head">
+                    <span>节点状态</span>
+                  </div>
+                  <div className="ma-filter-inline">
+                    {[
+                      { v: 'active_pinned', l: '活跃' },
+                      { v: 'pinned', l: '仅置顶' },
+                      { v: 'all', l: '含归档' },
+                      { v: 'archived', l: '已归档' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.v}
+                        type="button"
+                        className={`ma-filter-chip ${statusFilter === opt.v ? 'active' : ''}`}
+                        onClick={() => setStatusFilter(opt.v)}
+                      >
+                        {opt.l}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="ma-filter-section">
+                  <div className="ma-filter-sec-head">
+                    <span>更新时间</span>
+                  </div>
+                  <div className="ma-filter-inline">
+                    {[
+                      { v: 'all', l: '全部时间' },
+                      { v: '7d', l: '近 7 天' },
+                      { v: '30d', l: '近 30 天' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.v}
+                        type="button"
+                        className={`ma-filter-chip ${timeWindow === opt.v ? 'active' : ''}`}
+                        onClick={() => {
+                          const next = opt.v as 'all' | '7d' | '30d';
+                          setTimeWindow(next);
+                          persistPrefs({ timeWindow: next });
+                        }}
+                      >
+                        {opt.l}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {orphanCount > 0 && (
+                  <div className="ma-filter-section">
+                    <button
+                      type="button"
+                      className={`ma-filter-pill ${onlyOrphans ? 'active' : ''}`}
+                      style={{ width: '100%' }}
+                      onClick={() => {
+                        setOnlyOrphans((v) => !v);
+                        setTypeFilter('all');
+                      }}
+                    >
+                      <span className="ma-chip-dot" style={{ background: '#d97706' }} />
+                      <span className="ma-filter-pill-lbl">仅查看零连边孤岛</span>
+                      <span className="ma-chip-cnt">{orphanCount}</span>
+                    </button>
+                  </div>
+                )}
+
+                {activeFilterCount > 0 && (
+                  <div className="ma-filter-foot">
+                    <button type="button" className="ma-link-reset" onClick={resetSubFilters}>
+                      清空全部筛选
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Transparent removable pills for currently applied sub-filters */}
+          {typeFilter !== 'all' && (
+            <button
+              type="button"
+              className="ma-active-tag"
+              onClick={() => setTypeFilter('all')}
+              title="点击清除类型筛选"
+            >
+              <span
+                className="ma-chip-dot"
+                style={{ background: activePalette[typeFilter] ?? ENTITY_TYPE_META.concept.color }}
+              />
+              <span>{ENTITY_TYPE_META[typeFilter as EntityType]?.label ?? typeFilter}</span>
+              <X size={10} />
+            </button>
           )}
+          {statusFilter !== 'active_pinned' && (
+            <button
+              type="button"
+              className="ma-active-tag"
+              onClick={() => setStatusFilter('active_pinned')}
+              title="点击恢复默认状态"
+            >
+              <span>
+                {statusFilter === 'pinned' ? '仅置顶' : statusFilter === 'archived' ? '已归档' : '含归档'}
+              </span>
+              <X size={10} />
+            </button>
+          )}
+          {timeWindow !== 'all' && (
+            <button
+              type="button"
+              className="ma-active-tag"
+              onClick={() => {
+                setTimeWindow('all');
+                persistPrefs({ timeWindow: 'all' });
+              }}
+              title="点击清除时间筛选"
+            >
+              <span>{timeWindow === '7d' ? '近 7 天' : '近 30 天'}</span>
+              <X size={10} />
+            </button>
+          )}
+          {onlyOrphans && (
+            <button
+              type="button"
+              className="ma-active-tag"
+              onClick={() => setOnlyOrphans(false)}
+              title="点击退出孤岛筛选"
+            >
+              <span>孤岛</span>
+              <X size={10} />
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="ma-hud-stats"
+            onClick={() => handleSwitchLayer(viewLayer === 'backbone' ? 'all' : 'backbone')}
+            title={
+              focusSubsetActive
+                ? `当前为焦点精选（展示 ${filteredEntities.length} / 总计 ${baseScopedEntities.length} 节点），点击切换全量视图`
+                : '当前为全量视图，点击收拢至焦点视图'
+            }
+          >
+            <span>
+              <strong>{filteredEntities.length}</strong>
+              {focusSubsetActive && baseScopedEntities.length > filteredEntities.length
+                ? `/${baseScopedEntities.length}`
+                : ''}{' '}
+              节点
+            </span>
+            <span className="ma-hud-dot">·</span>
+            <span>
+              <strong>{filteredRelations.length}</strong> 边
+            </span>
+            {searchText.trim() && (
+              <>
+                <span className="ma-hud-dot">·</span>
+                <span style={{ color: activePalette.project }}>
+                  命中 <strong>{searchHitIds.size}</strong>
+                </span>
+              </>
+            )}
+          </button>
         </div>
-      </div>
+      )}
 
       {/* Main Workspace Stage */}
       <main className="ma-stage">
         {loading ? (
-          <div
-            style={{
-              flex: 1,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'var(--ma-text-muted)',
-              gap: 8,
-            }}
-          >
-            <RefreshCw size={16} className="ma-spin" />
-            正在唤醒记忆星图神经网络…
+          <div className="ma-empty-stage">
+            <RefreshCw size={15} className="ma-spin" />
+            <span>正在唤醒记忆星图…</span>
           </div>
         ) : (
           <>
@@ -880,6 +1349,12 @@ export const AppRoot: React.FC = () => {
                 initialLayoutMode={uiPrefs.layoutMode3d ?? 'cluster'}
                 initialShowLabels={uiPrefs.showLabels3d ?? true}
                 initialPlasticityMode={uiPrefs.plasticityMode ?? true}
+                projectTotals={projectTotals}
+                focusSubsetActive={focusSubsetActive}
+                fullDegreeMap={activeDegreeMap}
+                activeProjectFilter={projectFilter}
+                onDrillProject={handleDrillProject}
+                onClearProjectFilter={() => setProjectFilter('all')}
                 onPrefsChange={persistPrefs}
                 onSelect={(e) => selectEntityById(e?.id ?? null)}
               />
@@ -891,7 +1366,13 @@ export const AppRoot: React.FC = () => {
                 selectedId={selectedId}
                 highlightIds={searchHitIds}
                 appearance={appearance}
-                initialShowEdgeLabels={uiPrefs.showEdgeLabels2d ?? true}
+                initialShowEdgeLabels={uiPrefs.showEdgeLabels2d ?? false}
+                projectTotals={projectTotals}
+                focusSubsetActive={focusSubsetActive}
+                fullDegreeMap={activeDegreeMap}
+                activeProjectFilter={projectFilter}
+                onDrillProject={handleDrillProject}
+                onClearProjectFilter={() => setProjectFilter('all')}
                 onPrefsChange={persistPrefs}
                 onSelect={(e) => selectEntityById(e?.id ?? null)}
               />
@@ -903,15 +1384,24 @@ export const AppRoot: React.FC = () => {
                 stats={graph.stats}
                 appearance={appearance}
                 onJumpToEntity={(id) => {
+                  setOnlyOrphans(false);
+                  setTypeFilter('all');
+                  setProjectFilter('all');
+                  const target = graph.entities.find((e) => e.id === id);
+                  if (target?.status === 'archived') setStatusFilter('all');
+                  setViewLayer('backbone');
                   setView('3d');
                   selectEntityById(id);
                 }}
                 onJumpToType={(t) => {
+                  setOnlyOrphans(false);
                   setTypeFilter(t);
                   setView('2d');
                 }}
                 onJumpToProject={(p) => {
-                  setProjectFilter(p);
+                  setOnlyOrphans(false);
+                  setTypeFilter('all');
+                  setProjectFilter(canonicalRootProject(p));
                   setView('3d');
                 }}
               />
@@ -925,6 +1415,17 @@ export const AppRoot: React.FC = () => {
                 caps={caps}
                 canBack={historyIdx > 0}
                 canForward={historyIdx >= 0 && historyIdx < history.length - 1}
+                activeProjectFilter={projectFilter}
+                onFocusProject={(proj) => {
+                  const rk = canonicalRootProject(proj);
+                  if (projectFilter === rk) {
+                    setProjectFilter('all');
+                  } else {
+                    setProjectFilter(rk);
+                    setOnlyOrphans(false);
+                    setTypeFilter('all');
+                  }
+                }}
                 onBack={() => setHistoryIdx((i) => Math.max(0, i - 1))}
                 onForward={() => setHistoryIdx((i) => Math.min(history.length - 1, i + 1))}
                 onClose={() => selectEntityById(null)}
@@ -1035,42 +1536,74 @@ export const AppRoot: React.FC = () => {
         <div className="ma-modal-backdrop" onClick={() => setConsolidatePairs(null)}>
           <div className="ma-modal" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong>发现 {consolidatePairs.length} 组高相似重复记忆</strong>
-              <button className="ma-btn ma-btn-icon" onClick={() => setConsolidatePairs(null)}>
-                <X size={14} />
-              </button>
+              <strong>图谱健康与查重整理（{consolidatePairs.length} 组重复 · {orphanCount} 个孤岛）</strong>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button
+                  className="ma-btn ma-btn-primary"
+                  disabled={consolidating}
+                  onClick={() => void handleWeaveGraph()}
+                >
+                  <Network size={12} />
+                  一键织网修复
+                </button>
+                <button className="ma-btn ma-btn-icon" onClick={() => setConsolidatePairs(null)}>
+                  <X size={14} />
+                </button>
+              </div>
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--ma-text-muted)' }}>
-              合并会无损迁入冗余节点的全部观察条目与关联关系，再删除多余节点。
+              合并会无损迁入冗余节点的全部观察条目与关联关系；「一键织网」会自动把孤岛归属到项目枢纽并补全同项目高置信语义连边。
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 320, overflowY: 'auto' }}>
-              {consolidatePairs.map((pair, idx) => (
-                <div key={`${pair.entityA.id}-${pair.entityB.id}-${idx}`} className="ma-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
-                    <span style={{ fontWeight: 600 }}>
-                      「{pair.entityA.name}」 ↔ 「{pair.entityB.name}」
-                    </span>
-                    <span className="ma-rel-tag">相似度 {Math.round(pair.similarity * 100)}%</span>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                    <button
-                      className="ma-btn"
-                      disabled={consolidating}
-                      onClick={() => void handleMergePair(pair.entityA.id, pair.entityB.id, pair.entityA.name)}
-                    >
-                      保留前者并合并
-                    </button>
-                    <button
-                      className="ma-btn"
-                      disabled={consolidating}
-                      onClick={() => void handleMergePair(pair.entityB.id, pair.entityA.id, pair.entityB.name)}
-                    >
-                      保留后者并合并
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+            {consolidatePairs.length === 0 ? (
+              <div className="ma-card" style={{ fontSize: 12, color: 'var(--ma-text-muted)', textAlign: 'center', padding: 16 }}>
+                当前未发现高相似重复节点，图谱很干净
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 340, overflowY: 'auto' }}>
+                {consolidatePairs.map((pair, idx) => {
+                  const tA = new Date(pair.entityA.updatedAt || 0).getTime();
+                  const tB = new Date(pair.entityB.updatedAt || 0).getTime();
+                  const newer = tB > tA ? pair.entityB : pair.entityA;
+                  const older = tB > tA ? pair.entityA : pair.entityB;
+                  const dA = (pair.entityA.updatedAt || '').slice(0, 10);
+                  const dB = (pair.entityB.updatedAt || '').slice(0, 10);
+                  return (
+                    <div key={`${pair.entityA.id}-${pair.entityB.id}-${idx}`} className="ma-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, fontSize: 12 }}>
+                        <span style={{ fontWeight: 600, lineHeight: 1.4 }}>
+                          「{pair.entityA.name}」{dA ? ` (${dA})` : ''} ↔ 「{pair.entityB.name}」{dB ? ` (${dB})` : ''}
+                        </span>
+                        <span className="ma-rel-tag" style={{ flexShrink: 0 }}>相似度 {Math.round(pair.similarity * 100)}%</span>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                        <button
+                          className="ma-btn ma-btn-primary"
+                          disabled={consolidating}
+                          title={`保留较新的「${newer.name}」，归档旧版「${older.name}」并建立 SUPERSEDES 演化边`}
+                          onClick={() => void handleSupersedePair(newer.id, older.id, newer.name)}
+                        >
+                          保留较新 · 归档旧版 (SUPERSEDES)
+                        </button>
+                        <button
+                          className="ma-btn"
+                          disabled={consolidating}
+                          onClick={() => void handleMergePair(pair.entityA.id, pair.entityB.id, pair.entityA.name)}
+                        >
+                          合并到前者
+                        </button>
+                        <button
+                          className="ma-btn"
+                          disabled={consolidating}
+                          onClick={() => void handleMergePair(pair.entityB.id, pair.entityA.id, pair.entityB.name)}
+                        >
+                          合并到后者
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1210,8 +1743,8 @@ const CreateEntityModal: React.FC<{
               value={status}
               onChange={(v) => setStatus(v as EntityStatus)}
               options={[
-                { value: 'active', label: '活跃 (active)', dot: '#34d399' },
-                { value: 'pinned', label: '置顶核心 (pinned)', dot: '#fbbf24' },
+                { value: 'active', label: '活跃 (active)', dot: '#238564' },
+                { value: 'pinned', label: '置顶核心 (pinned)', dot: '#b86b14' },
               ]}
             />
           </div>

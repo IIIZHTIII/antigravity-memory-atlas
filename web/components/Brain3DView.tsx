@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
   Clock,
   Compass,
   EyeOff,
@@ -9,7 +10,15 @@ import {
   RotateCcw,
   Tag,
 } from 'lucide-react';
-import { ENTITY_TYPE_META, type MemoryEntity, type MemoryRelation, type UiPrefs } from '../../shared/types';
+import {
+  ENTITY_TYPE_META,
+  canonicalRootProject,
+  formatShortNodeLabel,
+  type MemoryEntity,
+  type MemoryRelation,
+  type UiPrefs,
+} from '../../shared/types';
+import { PALETTE_DARK, PALETTE_LIGHT, getClusterTint, getSatinStops } from '../theme';
 
 interface Brain3DViewProps {
   entities: MemoryEntity[];
@@ -20,6 +29,12 @@ interface Brain3DViewProps {
   initialLayoutMode?: 'cluster' | 'timeline';
   initialShowLabels?: boolean;
   initialPlasticityMode?: boolean;
+  projectTotals?: Record<string, number>;
+  focusSubsetActive?: boolean;
+  fullDegreeMap?: Map<string, number>;
+  activeProjectFilter?: string;
+  onDrillProject?: (rootProject: string) => void;
+  onClearProjectFilter?: () => void;
   onPrefsChange?: (patch: UiPrefs) => void;
   onSelect: (entity: MemoryEntity | null) => void;
 }
@@ -37,8 +52,7 @@ interface PositionedNode {
   z: number;
   degree: number;
   baseRadius: number;
-  plasticity: number; // 0.55..1.35
-  // Smooth animated states (zero flicker, zero sudden jumps)
+  plasticity: number;
   animAlpha: number;
   animScale: number;
 }
@@ -48,6 +62,18 @@ interface EdgeItem {
   src: PositionedNode;
   tgt: PositionedNode;
   mid: Vec3;
+}
+
+interface VirtualTether {
+  src: PositionedNode;
+  tgt: PositionedNode;
+}
+
+interface ClusterAura {
+  project: string;
+  center: Vec3;
+  worldRadius: number;
+  count: number;
 }
 
 interface ProjectedNode {
@@ -68,33 +94,6 @@ interface HoverAnchor {
 }
 
 const GOLDEN = 2.399963229;
-
-// Clean, high-clarity minimalist palette calibrated for Light (#f8f9fb) & Dark (#0c0e13)
-const PALETTE_LIGHT: Record<string, string> = {
-  project: '#d97706',
-  decision: '#0284c7',
-  pitfall: '#dc2626',
-  preference: '#059669',
-  paper: '#7c3aed',
-  concept: '#4f46e5',
-  tool: '#475569',
-  rule: '#db2777',
-  artifact: '#0d9488',
-  person: '#ca8a04',
-};
-
-const PALETTE_DARK: Record<string, string> = {
-  project: '#f59e0b',
-  decision: '#38bdf8',
-  pitfall: '#f87171',
-  preference: '#34d399',
-  paper: '#a78bfa',
-  concept: '#818cf8',
-  tool: '#94a3b8',
-  rule: '#f472b6',
-  artifact: '#2dd4bf',
-  person: '#facc15',
-};
 
 function computePlasticity(entity: MemoryEntity): number {
   const ltp = Math.min(1.0, Math.log2((entity.accessCount || 0) + 1) / 3.2);
@@ -122,9 +121,9 @@ function clampToVolume(x: number, y: number, z: number, S: number): Vec3 {
   if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
     return { x: 0, y: 0, z: 0 };
   }
-  const rx = 248 * S;
-  const ry = 172 * S;
-  const rz = 228 * S;
+  const rx = 315 * S;
+  const ry = 235 * S;
+  const rz = 300 * S;
   const d = (x / rx) ** 2 + (y / ry) ** 2 + (z / rz) ** 2;
   if (!Number.isFinite(d) || d <= 1) return { x, y, z };
   const k = 0.96 / Math.sqrt(d);
@@ -158,6 +157,12 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
   initialLayoutMode = 'cluster',
   initialShowLabels = true,
   initialPlasticityMode = true,
+  projectTotals,
+  focusSubsetActive = false,
+  fullDegreeMap,
+  activeProjectFilter = 'all',
+  onDrillProject,
+  onClearProjectFilter,
   onPrefsChange,
   onSelect,
 }) => {
@@ -166,7 +171,6 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
 
   const [layoutMode, setLayoutMode] = useState<'cluster' | 'timeline'>(initialLayoutMode);
   const [showLabels, setShowLabels] = useState(initialShowLabels);
-  // Default STILL so labels & hierarchy are immediately razor-clear; user can drag or toggle spin anytime
   const [autoRotate, setAutoRotate] = useState(false);
   const [plasticityMode, setPlasticityMode] = useState(initialPlasticityMode);
   const [hovered, setHovered] = useState<HoverAnchor | null>(null);
@@ -181,7 +185,9 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
   const showLabelsRef = useRef<boolean>(showLabels);
   const autoRotateRef = useRef<boolean>(autoRotate);
   const plasticityModeRef = useRef<boolean>(plasticityMode);
+  const projectTotalsRef = useRef<Record<string, number> | undefined>(projectTotals);
   const onSelectRef = useRef(onSelect);
+  const onDrillProjectRef = useRef(onDrillProject);
   const wakeRenderRef = useRef<() => void>(() => {});
 
   selectedIdRef.current = selectedId;
@@ -190,18 +196,20 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
   showLabelsRef.current = showLabels;
   autoRotateRef.current = autoRotate;
   plasticityModeRef.current = plasticityMode;
+  projectTotalsRef.current = projectTotals;
   onSelectRef.current = onSelect;
+  onDrillProjectRef.current = onDrillProject;
 
   const sceneScale = useMemo(
-    () => Math.max(1.0, Math.sqrt(Math.max(entities.length, 18) / 52)),
+    () => Math.max(1.0, Math.cbrt(Math.max(entities.length, 28) / 28)),
     [entities.length]
   );
 
   const camRef = useRef({
-    yaw: 0.44,
-    pitch: 0.2,
-    dist: 690,
-    targetDist: 690,
+    yaw: 0.74,
+    pitch: 0.35,
+    dist: 480,
+    targetDist: 480,
     velYaw: 0,
     velPitch: 0,
     target: { x: 0, y: 0, z: 0 },
@@ -211,13 +219,12 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
   const nodeMapRef = useRef<Map<string, PositionedNode>>(new Map());
   const hoveredIdRef = useRef<string | null>(null);
 
-  // Trigger smooth on-demand render when visual props change (0% idle CPU!)
   useEffect(() => {
     wakeRenderRef.current();
-  }, [selectedId, highlightIds, appearance, showLabels, autoRotate, plasticityMode]);
+  }, [selectedId, highlightIds, appearance, showLabels, autoRotate, plasticityMode, projectTotals]);
 
-  // Compute spacious, cleanly separated 3D constellation layout
-  const { positioned, edges, timelineBands } = useMemo(() => {
+  // Compute balanced, sculpted 3D constellation layout
+  const { positioned, edges, virtualTethers, clusterAuras, visiblePerCluster, canonicalHubIds, sceneRadius, timelineBands } = useMemo(() => {
     const S = sceneScale;
     const degMap = new Map<string, number>();
     for (const r of relations) {
@@ -225,14 +232,27 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
       degMap.set(r.toId, (degMap.get(r.toId) ?? 0) + 1);
     }
 
+    // Identify strictly ONE canonical hub per root project so sub-project items don't stack giant brown spheres
+    const canonicalByCluster = new Map<string, MemoryEntity>();
+    for (const e of entities) {
+      if (e.entityType !== 'project') continue;
+      const ck = canonicalRootProject(e.project);
+      const isExact = e.name === ck || e.name === e.project;
+      const prev = canonicalByCluster.get(ck);
+      if (!prev || isExact) {
+        canonicalByCluster.set(ck, e);
+      }
+    }
+    const canonIds = new Set(Array.from(canonicalByCluster.values()).map((e) => e.id));
+
     const nodes: PositionedNode[] = entities.map((entity) => {
       const degree = degMap.get(entity.id) ?? 0;
-      const isHub = entity.entityType === 'project';
+      const isCanonHub = canonIds.has(entity.id);
       const plasticity = computePlasticity(entity);
       const imp = Number.isFinite(entity.importance) ? entity.importance : 3;
-      const baseRadius = isHub
-        ? 11.8 + Math.min(degree, 10) * 0.42
-        : 6.2 + imp * 0.65 + Math.min(degree, 8) * 0.24;
+      const baseRadius = isCanonHub
+        ? 9.4 + Math.min(degree, 10) * 0.25
+        : 4.6 + imp * 0.48 + Math.min(degree, 8) * 0.16;
       return {
         entity,
         x: 0,
@@ -247,87 +267,143 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
     });
 
     const nMap = new Map(nodes.map((n) => [n.entity.id, n]));
-    const projKeys = Array.from(new Set(nodes.map((n) => n.entity.project))).sort();
+    const projKeys = Array.from(new Set(nodes.map((n) => canonicalRootProject(n.entity.project)))).sort();
     const bands: { project: string; z: number }[] = [];
+    const auras: ClusterAura[] = [];
+    const visCounts = new Map<string, number>();
+    for (const n of nodes) {
+      const rk = canonicalRootProject(n.entity.project);
+      visCounts.set(rk, (visCounts.get(rk) ?? 0) + 1);
+    }
+
+    const hubByCluster = new Map<string, PositionedNode>();
+    for (const [ck, ent] of canonicalByCluster.entries()) {
+      const node = nMap.get(ent.id);
+      if (node) hubByCluster.set(ck, node);
+    }
 
     if (layoutMode === 'cluster') {
-      const hubs = nodes.filter((n) => n.entity.entityType === 'project');
-      const hubByProj = new Map<string, PositionedNode>();
-
-      // Space project hubs widely apart so clusters have generous whitespace
-      hubs.forEach((hub, hi) => {
-        const ang = (hi / Math.max(hubs.length, 1)) * Math.PI * 2 + 0.35;
-        const radX = hubs.length <= 1 ? 0 : 154 * S;
-        const radZ = hubs.length <= 1 ? 0 : 134 * S;
-        const p = clampToVolume(
-          Math.cos(ang) * radX,
-          Math.sin(hi * 1.85 + 0.4) * 58 * S,
-          Math.sin(ang) * radZ,
-          S
-        );
-        hub.x = p.x;
-        hub.y = p.y;
-        hub.z = p.z;
-        hubByProj.set(hub.entity.project, hub);
-        hubByProj.set(hub.entity.name, hub);
-      });
-
-      const byProject = new Map<string, PositionedNode[]>();
+      const grouped = new Map<string, PositionedNode[]>();
       for (const n of nodes) {
-        if (n.entity.entityType === 'project') continue;
-        const key = n.entity.project || '__global__';
-        const list = byProject.get(key) ?? [];
+        const ck = canonicalRootProject(n.entity.project);
+        const list = grouped.get(ck) ?? [];
         list.push(n);
-        byProject.set(key, list);
+        grouped.set(ck, list);
       }
 
-      const orphanNodes: PositionedNode[] = [];
-      for (const [proj, group] of byProject.entries()) {
-        const rootProj = proj.includes('/') ? proj.split('/')[0] : proj;
-        const hub = hubByProj.get(proj) ?? hubByProj.get(rootProj);
+      const sortedClusters = Array.from(grouped.entries()).sort((a, b) => {
+        if (b[1].length !== a[1].length) return b[1].length - a[1].length;
+        return a[0].localeCompare(b[0]);
+      });
+
+      const clusterCenters = new Map<string, Vec3>();
+
+      if (sortedClusters.length === 1) {
+        const [ck, grp] = sortedClusters[0];
+        clusterCenters.set(ck, { x: 0, y: 0, z: 0 });
+        const hub = hubByCluster.get(ck);
         if (hub) {
-          group.forEach((c, ci) => {
-            const ct = (ci + 0.5) / Math.max(group.length, 1);
+          hub.x = 0;
+          hub.y = 0;
+          hub.z = 0;
+        }
+        const others = grp
+          .filter((n) => n !== hub)
+          .sort((a, b) => {
+            const sa = (a.entity.status === 'pinned' ? 30 : 0) + a.entity.importance * 4 + a.degree * 2;
+            const sb = (b.entity.status === 'pinned' ? 30 : 0) + b.entity.importance * 4 + b.degree * 2;
+            return sb - sa;
+          });
+        const maxR = Math.min(215 * S, 108 + Math.cbrt(others.length) * 38);
+        others.forEach((c, ci) => {
+          const frac = (ci + 0.5) / Math.max(others.length, 1);
+          const inc = Math.acos(clamp(1 - 2 * frac, -1, 1));
+          const az = ci * GOLDEN + 0.6;
+          const dr = maxR * (0.4 + 0.58 * Math.sqrt(frac));
+          const p = clampToVolume(
+            Math.sin(inc) * Math.cos(az) * dr,
+            Math.cos(inc) * dr * 0.8,
+            Math.sin(inc) * Math.sin(az) * dr,
+            S
+          );
+          c.x = p.x;
+          c.y = p.y;
+          c.z = p.z;
+        });
+      } else {
+        // True 3D Fibonacci spherical distribution for cluster centers (real vertical depth, zero flat pancake!)
+        const major = sortedClusters.filter(([, g]) => g.length >= 3);
+        const micro = sortedClusters.filter(([, g]) => g.length < 3);
+
+        const orderedMajor: typeof major = [];
+        let lo = 0;
+        let hi = major.length - 1;
+        while (lo <= hi) {
+          orderedMajor.push(major[lo++]);
+          if (lo <= hi) orderedMajor.push(major[hi--]);
+        }
+
+        const sphereR = 178 * S;
+        orderedMajor.forEach(([ck], idx) => {
+          const t = (idx + 0.5) / Math.max(orderedMajor.length, 1);
+          const yNorm = 1 - 2 * t; // spans -0.83 .. +0.83 vertically!
+          const radial = Math.sqrt(Math.max(0.16, 1 - yNorm * yNorm));
+          const az = idx * GOLDEN + 0.45;
+          const center = clampToVolume(
+            Math.cos(az) * radial * sphereR * 1.12,
+            yNorm * sphereR * 0.72,
+            Math.sin(az) * radial * sphereR * 1.05,
+            S
+          );
+          clusterCenters.set(ck, center);
+        });
+
+        micro.forEach(([ck], idx) => {
+          const az = idx * 2.1 + 3.65;
+          const center = clampToVolume(
+            Math.cos(az) * (205 * S),
+            (idx % 2 === 0 ? -1 : 1) * 92 * S,
+            Math.sin(az) * (185 * S),
+            S
+          );
+          clusterCenters.set(ck, center);
+        });
+
+        for (const [ck, grp] of sortedClusters) {
+          const center = clusterCenters.get(ck) ?? { x: 0, y: 0, z: 0 };
+          const hub = hubByCluster.get(ck);
+          if (hub) {
+            hub.x = center.x;
+            hub.y = center.y;
+            hub.z = center.z;
+          }
+          const members = grp.filter((n) => n !== hub);
+          const clusterRad = Math.min(110 * S, 62 + Math.cbrt(members.length) * 26);
+          members.forEach((c, ci) => {
+            const ct = (ci + 0.5) / Math.max(members.length, 1);
             const inc = Math.acos(clamp(1 - 2 * ct, -1, 1));
-            const az = ci * GOLDEN + 0.9;
-            const dr = (80 + (ci % 4) * 22) * S;
+            const az = ci * GOLDEN + 0.8;
+            const dr = clusterRad * (0.64 + ((ci % 3) / 3) * 0.36);
             const p = clampToVolume(
-              hub.x + Math.sin(inc) * Math.cos(az) * dr,
-              hub.y + Math.cos(inc) * dr * 0.78,
-              hub.z + Math.sin(inc) * Math.sin(az) * dr,
+              center.x + Math.sin(inc) * Math.cos(az) * dr,
+              center.y + Math.cos(inc) * dr * 0.85,
+              center.z + Math.sin(inc) * Math.sin(az) * dr,
               S
             );
             c.x = p.x;
             c.y = p.y;
             c.z = p.z;
           });
-        } else {
-          orphanNodes.push(...group);
         }
       }
 
-      const orphanTotal = Math.max(orphanNodes.length, 1);
-      orphanNodes.forEach((c, oi) => {
-        const t = (oi + 0.5) / orphanTotal;
-        const inc = Math.acos(clamp(1 - 2 * t, -1, 1));
-        const az = oi * GOLDEN;
-        const rr = (96 + (oi % 3) * 32) * S;
-        const p = clampToVolume(
-          Math.sin(inc) * Math.cos(az) * rr,
-          Math.cos(inc) * rr * 0.74,
-          Math.sin(inc) * Math.sin(az) * rr,
-          S
-        );
-        c.x = p.x;
-        c.y = p.y;
-        c.z = p.z;
-      });
-
-      // Strong 3D repulsion relaxation so every sphere sits well apart with clean breathing room
-      const minSep = 82 * S;
-      for (let iter = 0; iter < 68; iter++) {
+      // Generous cohesive relaxation so nodes NEVER clump like grapes
+      const minSep = 48 + Math.min(14, S * 5);
+      const iters = nodes.length > 200 ? 36 : 56;
+      for (let iter = 0; iter < iters; iter++) {
         for (let i = 0; i < nodes.length; i++) {
           const a = nodes[i];
+          const ca = canonicalRootProject(a.entity.project);
           for (let j = i + 1; j < nodes.length; j++) {
             const b = nodes[j];
             const dx = b.x - a.x;
@@ -336,14 +412,15 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
             const rawDist = Math.hypot(dx, dy, dz);
             if (!Number.isFinite(rawDist)) continue;
             const dist = rawDist > 0.01 ? rawDist : 0.01;
-            const targetSep = minSep + (a.baseRadius + b.baseRadius) * 1.65;
+            const sameCluster = ca === canonicalRootProject(b.entity.project);
+            const targetSep = (sameCluster ? minSep : minSep * 1.85) + (a.baseRadius + b.baseRadius) * 1.5;
             if (dist < targetSep) {
-              const push = ((targetSep - dist) / targetSep) * 4.0;
+              const push = ((targetSep - dist) / targetSep) * (sameCluster ? 2.1 : 3.0);
               const ux = dx / dist;
               const uy = dy / dist;
               const uz = dz / dist;
-              const aW = a.entity.entityType === 'project' ? 0.3 : 0.5;
-              const bW = b.entity.entityType === 'project' ? 0.3 : 0.5;
+              const aW = canonIds.has(a.entity.id) ? 0.14 : 0.5;
+              const bW = canonIds.has(b.entity.id) ? 0.14 : 0.5;
               a.x -= ux * push * aW;
               a.y -= uy * push * aW;
               a.z -= uz * push * aW;
@@ -353,6 +430,14 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
             }
           }
         }
+        for (const n of nodes) {
+          if (canonIds.has(n.entity.id)) continue;
+          const center = clusterCenters.get(canonicalRootProject(n.entity.project));
+          if (!center) continue;
+          n.x += (center.x - n.x) * 0.024;
+          n.y += (center.y - n.y) * 0.024;
+          n.z += (center.z - n.z) * 0.024;
+        }
         for (const r of relations) {
           const a = nMap.get(r.fromId);
           const b = nMap.get(r.toId);
@@ -360,21 +445,23 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
           const dx = b.x - a.x;
           const dy = b.y - a.y;
           const dz = b.z - a.z;
-          const rawDist = Math.hypot(dx, dy, dz);
-          if (!Number.isFinite(rawDist) || rawDist <= 0) continue;
-          const dist = rawDist;
-          const ideal = 118 * S;
+          const dist = Math.hypot(dx, dy, dz);
+          if (!Number.isFinite(dist) || dist <= 0) continue;
+          const isPeer = !canonIds.has(a.entity.id) && !canonIds.has(b.entity.id);
+          const ideal = isPeer ? 68 : 92;
           if (dist > ideal) {
-            const pull = (dist - ideal) * 0.012;
+            const pull = (dist - ideal) * (isPeer ? 0.022 : 0.018);
             const ux = dx / dist;
             const uy = dy / dist;
             const uz = dz / dist;
-            a.x += ux * pull;
-            a.y += uy * pull;
-            a.z += uz * pull;
-            b.x -= ux * pull;
-            b.y -= uy * pull;
-            b.z -= uz * pull;
+            const aW = canonIds.has(a.entity.id) ? 0.14 : 0.5;
+            const bW = canonIds.has(b.entity.id) ? 0.14 : 0.5;
+            a.x += ux * pull * aW;
+            a.y += uy * pull * aW;
+            a.z += uz * pull * aW;
+            b.x -= ux * pull * bW;
+            b.y -= uy * pull * bW;
+            b.z -= uz * pull * bW;
           }
         }
         for (const n of nodes) {
@@ -384,26 +471,83 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
           n.z = p.z;
         }
       }
+
+      if (sortedClusters.length > 1) {
+        for (const [ck, grp] of sortedClusters) {
+          if (grp.length < 3) continue;
+          let sx = 0;
+          let sy = 0;
+          let sz = 0;
+          for (const n of grp) {
+            sx += n.x;
+            sy += n.y;
+            sz += n.z;
+          }
+          const cx = sx / grp.length;
+          const cy = sy / grp.length;
+          const cz = sz / grp.length;
+          let maxR = 54;
+          for (const n of grp) {
+            const d = Math.hypot(n.x - cx, n.y - cy, n.z - cz);
+            if (d > maxR) maxR = d;
+          }
+          auras.push({
+            project: ck,
+            center: { x: cx, y: cy, z: cz },
+            worldRadius: Math.min(maxR + 36, 165 * S),
+            count: grp.length,
+          });
+        }
+      }
     } else {
-      // 3D Timeline strata
       const times = nodes.map((n) => new Date(n.entity.updatedAt).getTime() || Date.now());
       const minT = Math.min(...times);
       const maxT = Math.max(...times);
       const span = Math.max(maxT - minT, 1);
 
       projKeys.forEach((pk, pi) => {
-        bands.push({ project: pk, z: (pi - (projKeys.length - 1) / 2) * 90 * S });
+        bands.push({ project: pk, z: (pi - (projKeys.length - 1) / 2) * 84 * S });
       });
 
       nodes.forEach((n, idx) => {
-        const pi = projKeys.indexOf(n.entity.project);
-        const bandZ = (pi - (projKeys.length - 1) / 2) * 90 * S;
+        const pi = projKeys.indexOf(canonicalRootProject(n.entity.project));
+        const bandZ = (pi - (projKeys.length - 1) / 2) * 84 * S;
         const ts = new Date(n.entity.updatedAt).getTime() || minT;
         const frac = span > 1000 ? (ts - minT) / span : idx / Math.max(nodes.length - 1, 1);
-        n.x = (frac - 0.5) * 370 * S;
-        n.y = ((n.entity.importance - 3) * 30 + Math.sin(idx * 1.9) * 20) * S;
-        n.z = bandZ + Math.cos(idx * 2.3) * 16 * S;
+        n.x = (frac - 0.5) * 360 * S;
+        n.y = ((n.entity.importance - 3) * 28 + Math.sin(idx * 1.9) * 18) * S;
+        n.z = bandZ + Math.cos(idx * 2.3) * 14 * S;
       });
+    }
+
+    // Center constellation mass cleanly around origin & compute true bounding radius for auto-framing
+    let meanX = 0;
+    let meanY = 0;
+    let meanZ = 0;
+    if (nodes.length > 0 && layoutMode === 'cluster') {
+      for (const n of nodes) {
+        meanX += n.x;
+        meanY += n.y;
+        meanZ += n.z;
+      }
+      meanX /= nodes.length;
+      meanY /= nodes.length;
+      meanZ /= nodes.length;
+      for (const n of nodes) {
+        n.x -= meanX;
+        n.y -= meanY;
+        n.z -= meanZ;
+      }
+      for (const a of auras) {
+        a.center.x -= meanX;
+        a.center.y -= meanY;
+        a.center.z -= meanZ;
+      }
+    }
+    let maxExtent = 160;
+    for (const n of nodes) {
+      const d = Math.hypot(n.x, n.y, n.z);
+      if (d > maxExtent) maxExtent = d;
     }
 
     const pairCount = new Map<string, number>();
@@ -422,26 +566,49 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
       const my = (src.y + tgt.y) / 2;
       const mz = (src.z + tgt.z) / 2;
       const norm = Math.hypot(mx, my, mz) || 1;
-      const bow = dist * (0.12 + pIdx * 0.06) * (pIdx % 2 === 0 ? 1 : -1);
+      const bow = dist * (0.09 + pIdx * 0.05) * (pIdx % 2 === 0 ? 1 : -1);
       edgeList.push({
         rel,
         src,
         tgt,
         mid: {
           x: mx - (mx / norm) * bow,
-          y: my - (my / norm) * bow + (pIdx > 0 ? pIdx * 8 : 0),
+          y: my - (my / norm) * bow + (pIdx > 0 ? pIdx * 7 : 0),
           z: mz - (mz / norm) * bow,
         },
       });
+    }
+
+    const tethers: VirtualTether[] = [];
+    if (focusSubsetActive) {
+      for (const n of nodes) {
+        if (canonIds.has(n.entity.id)) continue;
+        if (n.degree > 0) continue;
+        if (fullDegreeMap && (fullDegreeMap.get(n.entity.id) ?? 0) === 0) continue;
+        const hub = hubByCluster.get(canonicalRootProject(n.entity.project));
+        if (hub && hub !== n) {
+          tethers.push({ src: n, tgt: hub });
+        }
+      }
     }
 
     nodeMapRef.current = nMap;
     return {
       positioned: nodes,
       edges: edgeList,
+      virtualTethers: tethers,
+      clusterAuras: auras,
+      visiblePerCluster: visCounts,
+      canonicalHubIds: canonIds,
+      sceneRadius: maxExtent,
       timelineBands: bands,
     };
-  }, [entities, relations, layoutMode, sceneScale]);
+  }, [entities, relations, layoutMode, sceneScale, focusSubsetActive, fullDegreeMap]);
+
+  const defaultDist = useMemo(
+    () => clamp(sceneRadius * 2.15, 360, 1080),
+    [sceneRadius]
+  );
 
   // Smooth fly-to camera when selectedId changes
   useEffect(() => {
@@ -453,21 +620,21 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
     camRef.current.flyTo = {
       yaw: targetYaw,
       pitch: targetPitch,
-      dist: 430 * sceneScale,
+      dist: defaultDist * 0.68,
       target: { x: node.x * 0.42, y: node.y * 0.42, z: node.z * 0.42 },
     };
     setAutoRotate(false);
     wakeRenderRef.current();
-  }, [selectedId, sceneScale]);
+  }, [selectedId, sceneScale, defaultDist]);
 
   useEffect(() => {
-    const baseDist = 690 * sceneScale;
-    camRef.current.dist = baseDist;
-    camRef.current.targetDist = baseDist;
+    camRef.current.dist = defaultDist;
+    camRef.current.targetDist = defaultDist;
+    camRef.current.target = { x: 0, y: 0, z: 0 };
     wakeRenderRef.current();
-  }, [sceneScale]);
+  }, [defaultDist, activeProjectFilter]);
 
-  // Main HiDPI On-Demand Minimalist 3D Renderer (0% CPU when still, silky 60/120fps on interact)
+  // Main HiDPI On-Demand Minimalist 3D Renderer
   useEffect(() => {
     const host = hostRef.current;
     const canvas = canvasRef.current;
@@ -498,7 +665,11 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
         canvas.width = targetBW;
         canvas.height = targetBH;
       }
-      wakeRender();
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      drawFrame();
     };
 
     let latestProjected: ProjectedNode[] = [];
@@ -534,8 +705,9 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
       const hovId = hoveredIdRef.current;
       const usePlasticity = plasticityModeRef.current;
       const drawLabels = showLabelsRef.current;
+      const totals = projectTotalsRef.current;
 
-      // Camera motion (fly-to, drag inertia, zoom easing, or optional slow auto-rotate)
+      // Camera motion
       if (cam.flyTo) {
         cam.yaw += normalizeAngleDelta(cam.flyTo.yaw - cam.yaw) * 0.11;
         cam.pitch += (cam.flyTo.pitch - cam.pitch) * 0.11;
@@ -562,7 +734,7 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
           cam.velPitch *= 0.9;
           needNext = true;
         } else if (autoRotateRef.current) {
-          cam.yaw += 0.0018;
+          cam.yaw += 0.0016;
           needNext = true;
         }
       }
@@ -601,15 +773,70 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
         };
       };
 
-      // 1) Pure minimalist canvas (zero visual noise, matches Obsidian Slate / Paper Mist)
-      const bgHex = isLight ? '#f8f9fb' : '#0c0e13';
+      // 1) Calm Gallery Studio Backdrop (subtle radial luminance, never flat dead white/black)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = bgHex;
+      const bgGrad = ctx.createRadialGradient(
+        cx,
+        cy * 0.88,
+        Math.min(width, height) * 0.06,
+        cx,
+        cy,
+        Math.max(width, height) * 0.78
+      );
+      if (isLight) {
+        bgGrad.addColorStop(0, '#fcfdfe');
+        bgGrad.addColorStop(1, '#f1f4f8');
+      } else {
+        bgGrad.addColorStop(0, '#131823');
+        bgGrad.addColorStop(1, '#090b10');
+      }
+      ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, width, height);
 
-      const accentColor = isLight ? '#0284c7' : '#38bdf8';
+      const bgHex = isLight ? '#f6f8fb' : '#0d1018';
+      const accentColor = isLight ? '#2563eb' : '#60a5fa';
 
-      // Timeline subtle dashed rails (only in timeline mode)
+      // 1b) Whisper-quiet 3D orbital reference rings & soft project nebula washes
+      if (layoutMode === 'cluster' && positioned.length > 0) {
+        const ringR = sceneRadius * 0.96;
+        const drawOrbitRing = (tiltX: number, alpha: number) => {
+          const steps = 72;
+          ctx.save();
+          ctx.beginPath();
+          for (let i = 0; i <= steps; i++) {
+            const a = (i / steps) * Math.PI * 2;
+            const px = Math.cos(a) * ringR;
+            const py = Math.sin(a) * ringR * Math.sin(tiltX);
+            const pz = Math.sin(a) * ringR * Math.cos(tiltX);
+            const pr = project({ x: px, y: py, z: pz });
+            if (i === 0) ctx.moveTo(pr.sx, pr.sy);
+            else ctx.lineTo(pr.sx, pr.sy);
+          }
+          ctx.strokeStyle = isLight
+            ? `rgba(100, 116, 139, ${alpha})`
+            : `rgba(148, 163, 184, ${alpha})`;
+          ctx.lineWidth = 0.85;
+          ctx.stroke();
+          ctx.restore();
+        };
+        drawOrbitRing(0, isLight ? 0.08 : 0.07);
+        drawOrbitRing(0.58, isLight ? 0.048 : 0.045);
+
+        // Soft volumetric cluster washes
+        for (const aura of clusterAuras) {
+          const pr = project(aura.center);
+          const sr = clamp(aura.worldRadius * pr.scale, 42, 220);
+          const wash = ctx.createRadialGradient(pr.sx, pr.sy, 4, pr.sx, pr.sy, sr);
+          wash.addColorStop(0, getClusterTint(aura.project, isLight));
+          wash.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = wash;
+          ctx.beginPath();
+          ctx.arc(pr.sx, pr.sy, sr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Timeline rails
       if (layoutMode === 'timeline') {
         ctx.save();
         ctx.lineCap = 'round';
@@ -620,7 +847,7 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
           ctx.setLineDash([4, 6]);
           ctx.moveTo(lPt.sx, lPt.sy);
           ctx.lineTo(rPt.sx, rPt.sy);
-          ctx.strokeStyle = isLight ? 'rgba(100, 116, 139, 0.22)' : 'rgba(148, 163, 184, 0.18)';
+          ctx.strokeStyle = isLight ? 'rgba(100, 116, 139, 0.2)' : 'rgba(148, 163, 184, 0.16)';
           ctx.lineWidth = 1;
           ctx.stroke();
 
@@ -633,7 +860,7 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
         ctx.restore();
       }
 
-      // Active focus 1-hop neighbor set
+      // Active focus 1-hop neighborhood
       const activeFocusId = selId ?? hovId;
       const connectedFocus = new Set<string>();
       if (activeFocusId) {
@@ -644,7 +871,7 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
         }
       }
 
-      // 2) Project all nodes & interpolate hover/selection transitions smoothly
+      // 2) Project all nodes & smooth visual transitions
       const activePalette = isLight ? PALETTE_LIGHT : PALETTE_DARK;
       const projMap = new Map<string, ProjectedNode>();
       const projectedNodes: ProjectedNode[] = positioned.map((node) => {
@@ -659,11 +886,11 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
         const targetAlpha = isSel || isHov || isSearchHit
           ? 1
           : isDimmed
-            ? 0.15
+            ? 0.16
             : node.entity.status === 'archived'
               ? 0.45
               : 1;
-        const plasticityMul = usePlasticity ? 0.86 + node.plasticity * 0.2 : 1.0;
+        const plasticityMul = usePlasticity ? 0.88 + node.plasticity * 0.18 : 1.0;
         const targetScale = isSel ? 1.18 : isHov ? 1.12 : isSearchHit ? 1.1 : 1.0;
 
         if (Math.abs(targetAlpha - node.animAlpha) > 0.004) {
@@ -679,7 +906,7 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
           node.animScale = targetScale;
         }
 
-        const radius = clamp(node.baseRadius * pr.scale * plasticityMul * node.animScale, 4, 30);
+        const radius = clamp(node.baseRadius * pr.scale * plasticityMul * node.animScale, 4.2, 26);
         const item: ProjectedNode = {
           node,
           sx: pr.sx,
@@ -709,7 +936,25 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
         }
       }
 
-      // 3) Quiet, Ultra-Clean Curved Connections (zero hairball; focused subgraph pops immediately)
+      // 3a) Whisper-soft Focus Bridge Filaments (for pruned intermediate paths only)
+      if (virtualTethers.length > 0 && selId === null && hlIds.size === 0) {
+        ctx.save();
+        ctx.setLineDash([2.5, 4]);
+        ctx.lineWidth = 0.7;
+        ctx.strokeStyle = isLight ? 'rgba(100, 116, 139, 0.16)' : 'rgba(148, 163, 184, 0.13)';
+        for (const t of virtualTethers) {
+          const ps = projMap.get(t.src.entity.id);
+          const pt = projMap.get(t.tgt.entity.id);
+          if (!ps || !pt) continue;
+          ctx.beginPath();
+          ctx.moveTo(ps.sx, ps.sy);
+          ctx.lineTo(pt.sx, pt.sy);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 3b) Refined Curved Hairline Synapses
       const projectedEdges = edges
         .map((edge) => {
           const ps = projMap.get(edge.src.entity.id);
@@ -743,7 +988,7 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
         const eDx = pt.sx - pm.sx;
         const eDy = pt.sy - pm.sy;
         const eLen = Math.hypot(eDx, eDy) || 1;
-        const endPad = isRelActive ? pt.radius + 7.5 : pt.radius + 2.5;
+        const endPad = isRelActive ? pt.radius + 7 : pt.radius + 2.5;
         const endX = pt.sx - (eDx / eLen) * endPad;
         const endY = pt.sy - (eDy / eLen) * endPad;
 
@@ -752,31 +997,31 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
         ctx.quadraticCurveTo(pm.sx, pm.sy, endX, endY);
 
         if (isRelActive) {
-          ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.88)' : 'rgba(56, 189, 248, 0.9)';
-          ctx.lineWidth = 2.0;
+          ctx.strokeStyle = isLight ? 'rgba(37, 99, 235, 0.82)' : 'rgba(96, 165, 250, 0.88)';
+          ctx.lineWidth = 1.85;
         } else if (isSearchActive) {
-          ctx.strokeStyle = isLight ? 'rgba(217, 119, 6, 0.78)' : 'rgba(251, 191, 36, 0.8)';
-          ctx.lineWidth = 1.65;
+          ctx.strokeStyle = isLight ? 'rgba(184, 107, 20, 0.72)' : 'rgba(229, 163, 73, 0.78)';
+          ctx.lineWidth = 1.5;
         } else if (isDimmed) {
-          ctx.strokeStyle = isLight ? 'rgba(100, 116, 139, 0.08)' : 'rgba(148, 163, 184, 0.07)';
-          ctx.lineWidth = 0.75;
+          ctx.strokeStyle = isLight ? 'rgba(100, 116, 139, 0.065)' : 'rgba(148, 163, 184, 0.055)';
+          ctx.lineWidth = 0.65;
         } else {
-          const alpha = 0.11 + avgD * 0.2;
+          const alpha = 0.16 + avgD * 0.24;
           ctx.strokeStyle = isLight
             ? `rgba(100, 116, 139, ${alpha.toFixed(3)})`
             : `rgba(148, 163, 184, ${alpha.toFixed(3)})`;
           const edgeWeight = Number.isFinite(edge.rel.weight) ? edge.rel.weight : 0.6;
-          ctx.lineWidth = clamp((0.8 + edgeWeight * 0.55) * ((ps.scale + pt.scale) * 0.5), 0.75, 1.5);
+          ctx.lineWidth = clamp((0.8 + edgeWeight * 0.5) * ((ps.scale + pt.scale) * 0.5), 0.8, 1.45);
         }
         ctx.stroke();
 
         if (isRelActive) {
           const ang = Math.atan2(eDy, eDx);
-          const headLen = 6.5;
+          const headLen = 6;
           ctx.beginPath();
           ctx.moveTo(endX, endY);
-          ctx.lineTo(endX - headLen * Math.cos(ang - 0.44), endY - headLen * Math.sin(ang - 0.44));
-          ctx.lineTo(endX - headLen * Math.cos(ang + 0.44), endY - headLen * Math.sin(ang + 0.44));
+          ctx.lineTo(endX - headLen * Math.cos(ang - 0.42), endY - headLen * Math.sin(ang - 0.42));
+          ctx.lineTo(endX - headLen * Math.cos(ang + 0.42), endY - headLen * Math.sin(ang + 0.42));
           ctx.closePath();
           ctx.fillStyle = accentColor;
           ctx.fill();
@@ -788,95 +1033,109 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
       }
       ctx.restore();
 
-      // 4) Pure Minimalist Flat Crisp Nodes (depth-scaled, crisp background cut-out border, zero clutter)
+      // 4) Architectural Matte 3D Nodes (calm dimensional shading, crisp precision — no plastic shine)
       for (const pn of projectedNodes) {
         const { node, sx, sy, radius: r, depth01 } = pn;
         const nodeColor = activePalette[node.entity.entityType] ?? ENTITY_TYPE_META[node.entity.entityType]?.color ?? accentColor;
+        const stops = getSatinStops(nodeColor, isLight);
         const isSel = selId === node.entity.id;
         const isHov = hovId === node.entity.id;
         const isSearchHit = hlIds.size > 0 && hlIds.has(node.entity.id);
-        const isHub = node.entity.entityType === 'project';
+        const isHub = canonicalHubIds.has(node.entity.id);
         const isPinned = node.entity.status === 'pinned';
 
-        // Clear depth hierarchy while keeping back nodes comfortably legible
-        const depthAlpha = isSel || isHov || isSearchHit ? 1 : 0.48 + depth01 * 0.52;
+        const depthAlpha = isSel || isHov || isSearchHit ? 1 : 0.44 + depth01 * 0.56;
         const finalAlpha = clamp(node.animAlpha * depthAlpha, 0.08, 1);
 
         ctx.save();
         ctx.globalAlpha = finalAlpha;
 
-        // Project hub clean outer ring
+        // Canonical project hub delicate concentric orbit ring
         if (isHub && !isSel) {
           ctx.beginPath();
-          ctx.arc(sx, sy, r + 4.2, 0, Math.PI * 2);
+          ctx.arc(sx, sy, r + 4.8, 0, Math.PI * 2);
           ctx.strokeStyle = nodeColor;
-          ctx.globalAlpha = finalAlpha * 0.42;
-          ctx.lineWidth = 1.2;
+          ctx.globalAlpha = finalAlpha * 0.34;
+          ctx.lineWidth = 1.05;
           ctx.stroke();
           ctx.globalAlpha = finalAlpha;
         }
 
-        // Pinned crisp dashed ring
-        if (isPinned && !isSel) {
-          ctx.save();
+        // Pinned whisper-subtle gold hairline ring
+        if (isPinned && !isSel && !isHub) {
           ctx.beginPath();
-          ctx.setLineDash([3, 3]);
-          ctx.arc(sx, sy, r + 4.4, 0, Math.PI * 2);
-          ctx.strokeStyle = isLight ? '#d97706' : '#fbbf24';
-          ctx.globalAlpha = finalAlpha * 0.72;
-          ctx.lineWidth = 1.25;
+          ctx.arc(sx, sy, r + 3.0, 0, Math.PI * 2);
+          ctx.strokeStyle = isLight ? 'rgba(184, 107, 20, 0.36)' : 'rgba(229, 163, 73, 0.42)';
+          ctx.lineWidth = 0.9;
           ctx.stroke();
-          ctx.restore();
         }
 
-        // Active focus / hover / search ring
+        // Active focus / hover / search halo
         if (isSel || isSearchHit || isHov) {
           const ringColor = isSel
             ? accentColor
             : isSearchHit
-              ? '#f59e0b'
-              : isLight
-                ? '#0f172a'
-                : '#f8fafc';
+              ? (isLight ? '#b86b14' : '#e5a349')
+              : (isLight ? '#334155' : '#e2e8f0');
           if (isSel) {
             ctx.beginPath();
-            ctx.arc(sx, sy, r + 9, 0, Math.PI * 2);
+            ctx.arc(sx, sy, r + 8.5, 0, Math.PI * 2);
             ctx.fillStyle = ringColor;
-            ctx.globalAlpha = finalAlpha * 0.14;
+            ctx.globalAlpha = finalAlpha * 0.12;
             ctx.fill();
             ctx.globalAlpha = finalAlpha;
           }
           ctx.beginPath();
-          ctx.arc(sx, sy, r + 4.6, 0, Math.PI * 2);
+          ctx.arc(sx, sy, r + 4.0, 0, Math.PI * 2);
           ctx.strokeStyle = ringColor;
-          ctx.lineWidth = isSel ? 2.0 : 1.6;
+          ctx.lineWidth = isSel ? 1.8 : 1.35;
           ctx.stroke();
         }
 
-        // Crisp flat solid circle + background cut-out stroke (keeps overlapping nodes razor-clean)
+        // Subtle physical elevation shadow on light gallery canvas
+        if (isLight && (depth01 > 0.45 || isHub || isSel || isHov)) {
+          ctx.save();
+          ctx.shadowColor = 'rgba(15, 23, 42, 0.12)';
+          ctx.shadowBlur = isHub ? 7 : 4;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = isHub ? 2 : 1.4;
+          ctx.beginPath();
+          ctx.arc(sx, sy, r, 0, Math.PI * 2);
+          ctx.fillStyle = stops.mid;
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Soft matte spherical shading (subtle volume without glossy marble glare)
+        const grad = ctx.createRadialGradient(
+          sx - r * 0.28,
+          sy - r * 0.28,
+          r * 0.18,
+          sx,
+          sy,
+          r * 1.08
+        );
+        grad.addColorStop(0, stops.hi);
+        grad.addColorStop(0.62, stops.mid);
+        grad.addColorStop(1, stops.lo);
+
         ctx.beginPath();
         ctx.arc(sx, sy, r, 0, Math.PI * 2);
-        ctx.fillStyle = nodeColor;
+        ctx.fillStyle = grad;
         ctx.fill();
-        ctx.strokeStyle = bgHex;
-        ctx.lineWidth = clamp(r * 0.2, 1.6, 2.4);
-        ctx.stroke();
 
-        // Clean inner center dot for project hubs
-        if (isHub && r >= 7.5) {
-          ctx.beginPath();
-          ctx.arc(sx, sy, Math.max(2.4, r * 0.24), 0, Math.PI * 2);
-          ctx.fillStyle = isLight ? '#ffffff' : '#0c0e13';
-          ctx.fill();
-        }
+        // Crisp subtle rim cutout
+        ctx.strokeStyle = isLight ? 'rgba(255, 255, 255, 0.86)' : 'rgba(10, 13, 20, 0.78)';
+        ctx.lineWidth = clamp(r * 0.14, 1.0, 1.6);
+        ctx.stroke();
 
         ctx.restore();
       }
 
-      // 5) Active Edge Relation Pills (only on hover/select so canvas stays serene)
-      if (activeEdgeBadges.length > 0 && activeEdgeBadges.length <= 12) {
+      // 5) Frosted Active Edge Relation Pills
+      if (activeEdgeBadges.length > 0 && activeEdgeBadges.length <= 10) {
         ctx.save();
-        ctx.font = '600 9.5px "JetBrains Mono", ui-monospace, monospace';
+        ctx.font = '600 9px "JetBrains Mono", ui-monospace, monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         for (const b of activeEdgeBadges) {
@@ -884,18 +1143,18 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
           const bw = tw + 10;
           const bh = 16;
           drawRoundedRect(ctx, b.x - bw / 2, b.y - bh / 2, bw, bh, 5);
-          ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.96)' : 'rgba(18, 22, 31, 0.94)';
+          ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.95)' : 'rgba(19, 24, 35, 0.92)';
           ctx.fill();
-          ctx.strokeStyle = isLight ? 'rgba(2, 132, 199, 0.35)' : 'rgba(56, 189, 248, 0.38)';
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = isLight ? 'rgba(37, 99, 235, 0.28)' : 'rgba(96, 165, 250, 0.34)';
+          ctx.lineWidth = 0.95;
           ctx.stroke();
-          ctx.fillStyle = isLight ? '#0369a1' : '#7dd3fc';
-          ctx.fillText(b.text, b.x, b.y + 0.5);
+          ctx.fillStyle = isLight ? '#1d4ed8' : '#93c5fd';
+          ctx.fillText(b.text, b.x, b.y + 0.4);
         }
         ctx.restore();
       }
 
-      // 6) High-Clarity Anti-Overlap Typography (crisp 12px text with generous spacing so labels NEVER collide)
+      // 6) Editorial Anti-Overlap Typography
       if (drawLabels) {
         const candidates = projectedNodes
           .map((pn) => {
@@ -903,23 +1162,23 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
             const isSel = selId === id;
             const isHov = hovId === id;
             const isSearchHit = hlIds.size > 0 && hlIds.has(id);
-            const isHub = pn.node.entity.entityType === 'project';
+            const isHub = canonicalHubIds.has(id);
             const isPinned = pn.node.entity.status === 'pinned';
             const isConn = activeFocusId !== null && connectedFocus.has(id);
             let prio = pn.depth01 * 180;
             if (isSel) prio = 1000;
             else if (isHov) prio = 950;
             else if (isSearchHit) prio = 850;
-            else if (isHub) prio = 700 + pn.depth01 * 50;
+            else if (isHub) prio = 720 + pn.depth01 * 50;
             else if (isConn) prio = 580 + pn.depth01 * 50;
             else if (isPinned) prio = 460 + pn.depth01 * 50;
             return { pn, prio, isSel, isHov, isSearchHit, isHub, isConn };
           })
           .filter(({ pn, isSel, isHov, isSearchHit, isHub, isConn }) => {
-            if (pn.sx < 28 || pn.sx > width - 28 || pn.sy < 22 || pn.sy > height - 28) return false;
+            if (pn.sx < 28 || pn.sx > width - 28 || pn.sy < 22 || pn.sy > height - 48) return false;
             if (isSel || isHov || isSearchHit || isHub || isConn) return true;
             if (selId !== null && !isConn) return false;
-            return pn.depth01 > 0.3;
+            return pn.depth01 > 0.25;
           })
           .sort((a, b) => b.prio - a.prio);
 
@@ -931,9 +1190,24 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
         for (const c of candidates) {
           const { pn, isSel, isHov, isSearchHit, isHub } = c;
           const rawName = pn.node.entity.name;
-          const text = rawName.length > 15 ? rawName.slice(0, 14) + '…' : rawName;
+          const rk = canonicalRootProject(pn.node.entity.project);
+          const totalInProj = totals?.[rk] ?? 0;
+          const visInProj = visiblePerCluster.get(rk) ?? 0;
+          const countHint =
+            isHub && totalInProj > visInProj ? ` · ${totalInProj}` : '';
+
+          const baseText =
+            isSel || isHov
+              ? formatShortNodeLabel(rawName, '', 26)
+              : isHub
+                ? rk === '__global__'
+                  ? '全局共享'
+                  : rk
+                : formatShortNodeLabel(rawName, pn.node.entity.project, 16);
+          const text = `${baseText}${countHint}`;
+
           const isPill = isSel || isHov || isHub;
-          const fontSize = isPill ? 12.5 : 11.5;
+          const fontSize = isPill ? 11.5 : 11;
           const fontWeight = isPill ? 600 : 500;
           ctx.font = `${fontWeight} ${fontSize}px Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif`;
 
@@ -944,12 +1218,11 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
           const lx = pn.sx;
           const ly = pn.sy + pn.radius + 13;
 
-          // Generous breathing margin around every label so text never crowds
           const box = {
-            x1: lx - boxW / 2 - 7,
-            y1: ly - boxH / 2 - 4,
-            x2: lx + boxW / 2 + 7,
-            y2: ly + boxH / 2 + 4,
+            x1: lx - boxW / 2 - 8,
+            y1: ly - boxH / 2 - 5,
+            x2: lx + boxW / 2 + 8,
+            y2: ly + boxH / 2 + 5,
           };
           const collides =
             !isSel &&
@@ -960,29 +1233,50 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
           if (collides) continue;
           placed.push(box);
 
-          const alpha = isSel || isHov || isSearchHit ? 1 : clamp(0.55 + pn.depth01 * 0.45, 0.48, 1);
+          const alpha = isSel || isHov || isSearchHit ? 1 : clamp(0.56 + pn.depth01 * 0.44, 0.5, 1);
           ctx.globalAlpha = alpha * pn.node.animAlpha;
 
           if (isPill) {
+            ctx.save();
+            if (isLight) {
+              ctx.shadowColor = 'rgba(15, 23, 42, 0.08)';
+              ctx.shadowBlur = 8;
+              ctx.shadowOffsetY = 2;
+            }
             drawRoundedRect(ctx, lx - boxW / 2, ly - boxH / 2, boxW, boxH, 999);
-            ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(18, 22, 31, 0.92)';
+            ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(20, 25, 36, 0.9)';
             ctx.fill();
+            ctx.restore();
+
+            drawRoundedRect(ctx, lx - boxW / 2, ly - boxH / 2, boxW, boxH, 999);
             ctx.strokeStyle = isSel
               ? accentColor
               : isLight
-                ? 'rgba(15, 23, 42, 0.14)'
-                : 'rgba(255, 255, 255, 0.15)';
-            ctx.lineWidth = isSel ? 1.4 : 1;
+                ? 'rgba(15, 23, 42, 0.11)'
+                : 'rgba(255, 255, 255, 0.12)';
+            ctx.lineWidth = isSel ? 1.3 : 0.9;
             ctx.stroke();
 
-            ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
-            ctx.fillText(text, lx, ly + 0.5);
+            if (countHint) {
+              const baseW = ctx.measureText(baseText).width;
+              const hintW = ctx.measureText(countHint).width;
+              const startX = lx - (baseW + hintW) / 2;
+              ctx.textAlign = 'left';
+              ctx.fillStyle = isLight ? '#0f172a' : '#f1f5f9';
+              ctx.fillText(baseText, startX, ly + 0.4);
+              ctx.fillStyle = isLight ? '#94a3b8' : '#64748b';
+              ctx.fillText(countHint, startX + baseW, ly + 0.4);
+              ctx.textAlign = 'center';
+            } else {
+              ctx.fillStyle = isLight ? '#0f172a' : '#f1f5f9';
+              ctx.fillText(text, lx, ly + 0.4);
+            }
           } else {
             ctx.lineJoin = 'round';
-            ctx.lineWidth = 4;
-            ctx.strokeStyle = isLight ? 'rgba(248, 249, 251, 0.95)' : 'rgba(12, 14, 19, 0.95)';
+            ctx.lineWidth = 3.6;
+            ctx.strokeStyle = isLight ? 'rgba(246, 248, 251, 0.94)' : 'rgba(11, 14, 21, 0.92)';
             ctx.strokeText(text, lx, ly);
-            ctx.fillStyle = isLight ? '#1e293b' : '#e2e8f0';
+            ctx.fillStyle = isLight ? '#334155' : '#cbd5e1';
             ctx.fillText(text, lx, ly);
           }
         }
@@ -1054,6 +1348,13 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
       wakeRender();
     };
 
+    const onDoubleClick = (e: MouseEvent) => {
+      const hit = pickNodeAt(e.clientX, e.clientY);
+      if (hit && hit.node.entity.entityType === 'project' && onDrillProjectRef.current) {
+        onDrillProjectRef.current(canonicalRootProject(hit.node.entity.project));
+      }
+    };
+
     const onPointerLeave = () => {
       if (!isDragging) {
         hoveredIdRef.current = null;
@@ -1068,7 +1369,7 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
       const cam = camRef.current;
       cam.flyTo = null;
       const factor = e.deltaY > 0 ? 1.09 : 0.92;
-      cam.targetDist = clamp(cam.targetDist * factor, 210 * sceneScale, 1480 * sceneScale);
+      cam.targetDist = clamp(cam.targetDist * factor, 200 * sceneScale, 1480 * sceneScale);
       wakeRender();
     };
 
@@ -1079,6 +1380,7 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
     canvas.addEventListener('mousedown', onPointerDown);
     window.addEventListener('mousemove', onPointerMove);
     window.addEventListener('mouseup', onPointerUp);
+    canvas.addEventListener('dblclick', onDoubleClick);
     canvas.addEventListener('mouseleave', onPointerLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
 
@@ -1088,16 +1390,17 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
       canvas.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('mousemove', onPointerMove);
       window.removeEventListener('mouseup', onPointerUp);
+      canvas.removeEventListener('dblclick', onDoubleClick);
       canvas.removeEventListener('mouseleave', onPointerLeave);
       canvas.removeEventListener('wheel', onWheel);
     };
-  }, [positioned, edges, timelineBands, layoutMode, sceneScale]);
+  }, [positioned, edges, virtualTethers, clusterAuras, visiblePerCluster, canonicalHubIds, sceneRadius, timelineBands, layoutMode, sceneScale]);
 
   const resetCamera = () => {
     camRef.current.flyTo = {
-      yaw: 0.44,
-      pitch: 0.2,
-      dist: 690 * sceneScale,
+      yaw: 0.74,
+      pitch: 0.35,
+      dist: defaultDist,
       target: { x: 0, y: 0, z: 0 },
     };
     wakeRenderRef.current();
@@ -1116,14 +1419,32 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
     return { left, top, place, arrowLeft, width: W };
   }, [hovered]);
 
+  const hoveredObsCount = hovered
+    ? (hovered.entity.observationCount ?? hovered.entity.observations.length)
+    : 0;
+
   return (
     <div ref={hostRef} className="ma-canvas-host">
       <canvas ref={canvasRef} style={{ display: 'block', width: '100%', height: '100%', cursor: 'grab' }} />
 
-      {/* Minimalist Bottom Controls */}
-      <div className="ma-float-controls">
+      {/* Top-Left Drilldown Breadcrumb (only when zoomed into a single project) */}
+      {activeProjectFilter !== 'all' && onClearProjectFilter && (
+        <div className="ma-canvas-crumb">
+          <button type="button" className="ma-crumb-back" onClick={onClearProjectFilter}>
+            <ArrowLeft size={12} />
+            全部星图
+          </button>
+          <span className="ma-crumb-sep">/</span>
+          <span className="ma-crumb-cur">
+            {activeProjectFilter === '__global__' ? '全局共享' : activeProjectFilter}
+          </span>
+        </div>
+      )}
+
+      {/* Centered Frosted Minimalist Dock */}
+      <div className="ma-dock">
         <button
-          className={`ma-pill-btn ${layoutMode === 'cluster' ? 'active' : ''}`}
+          className={`ma-dock-btn ${layoutMode === 'cluster' ? 'active' : ''}`}
           onClick={() => {
             const next = layoutMode === 'cluster' ? 'timeline' : 'cluster';
             setLayoutMode(next);
@@ -1132,45 +1453,49 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
           title="切换星图聚类 / 3D 时间分层布局"
         >
           {layoutMode === 'cluster' ? <Compass size={13} /> : <Clock size={13} />}
-          {layoutMode === 'cluster' ? '聚类' : '时间轴'}
+          <span>{layoutMode === 'cluster' ? '聚类' : '时间轴'}</span>
         </button>
         <button
-          className={`ma-pill-btn ${plasticityMode ? 'active' : ''}`}
+          className={`ma-dock-btn ${plasticityMode ? 'active' : ''}`}
           onClick={() => {
             const next = !plasticityMode;
             setPlasticityMode(next);
             onPrefsChange?.({ plasticityMode: next });
           }}
-          title="按召回频率与近期活跃度缩放节点权重"
+          title="按召回热度与重要度微调节点尺寸"
         >
           <Activity size={13} />
-          {plasticityMode ? '热度权重' : '等大显示'}
+          <span>热度</span>
         </button>
         <button
-          className={`ma-pill-btn ${showLabels ? 'active' : ''}`}
+          className={`ma-dock-btn ${showLabels ? 'active' : ''}`}
           onClick={() => {
             const next = !showLabels;
             setShowLabels(next);
             onPrefsChange?.({ showLabels3d: next });
           }}
-          title="显示/隐藏防重叠节点标签"
+          title="显示 / 隐藏防重叠标签"
         >
           <Tag size={13} />
-          {showLabels ? '标签: 开' : '标签: 关'}
+          <span>标签</span>
         </button>
+        <span className="ma-dock-sep" />
         <button
-          className={`ma-pill-btn ${autoRotate ? 'active' : ''}`}
+          className={`ma-dock-btn ${autoRotate ? 'active' : ''}`}
           onClick={() => setAutoRotate((v) => !v)}
-          title="开启/暂停缓慢自动旋转"
+          title={autoRotate ? '暂停旋转' : '缓慢自动旋转'}
         >
           {autoRotate ? <Pause size={13} /> : <Play size={13} />}
-          {autoRotate ? '停止旋转' : '自动旋转'}
         </button>
-        <button className="ma-pill-btn" onClick={resetCamera} title="重置 3D 视角">
+        <button className="ma-dock-btn" onClick={resetCamera} title="重置视角">
           <RotateCcw size={13} />
-          复位
         </button>
       </div>
+
+      {/* Subtle Bottom-Right Gesture Hint */}
+      {activeProjectFilter === 'all' && entities.length > 0 && (
+        <div className="ma-canvas-hint">双击项目枢纽下钻</div>
+      )}
 
       {/* Non-Occluding Anchored Hover Tooltip */}
       {hovered && tipGeom && (
@@ -1194,25 +1519,20 @@ export const Brain3DView: React.FC<Brain3DViewProps> = ({
             </span>
             <span>· {hovered.entity.project === '__global__' ? '全局' : hovered.entity.project}</span>
             <span>· ★{hovered.entity.importance}</span>
-            <span>· {hovered.entity.observations.length} 观察</span>
+            {hovered.entity.entityType === 'project' ? (
+              <span>· 双击展开项目</span>
+            ) : (
+              <span>· {hoveredObsCount} 观察</span>
+            )}
           </div>
           {hovered.entity.summary && <div className="ma-tooltip-desc">{hovered.entity.summary}</div>}
         </div>
       )}
 
       {entities.length === 0 && (
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: 'var(--ma-text-muted)',
-            pointerEvents: 'none',
-          }}
-        >
-          <EyeOff size={18} style={{ marginRight: 8 }} /> 当前筛选条件下暂无匹配的记忆节点
+        <div className="ma-empty-stage">
+          <EyeOff size={16} />
+          <span>当前筛选条件下暂无匹配的记忆节点</span>
         </div>
       )}
     </div>

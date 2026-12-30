@@ -261,8 +261,13 @@ const TOOLS = [
   // ── App-Only Tools (hidden from model, zero context overhead) ──────────────
   {
     name: 'app_get_graph',
-    description: 'App-only: fetch full memory graph payload and analytics.',
-    inputSchema: { type: 'object', properties: {} },
+    description: 'App-only: get lightweight graph skeleton, or pass entityId to lazy-load full entity observations.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entityId: { type: 'string' },
+      },
+    },
     _meta: { ui: { visibility: ['app'] } },
   },
   {
@@ -328,7 +333,10 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       required: ['observationId'],
-      properties: { observationId: { type: 'string' } },
+      properties: {
+        observationId: { type: 'string' },
+        entityId: { type: 'string' },
+      },
     },
     _meta: { ui: { visibility: ['app'] } },
   },
@@ -453,20 +461,24 @@ const TOOLS = [
         plasticityMode: { type: 'boolean' },
         layoutMode3d: { type: 'string', enum: ['cluster', 'timeline'] },
         showEdgeLabels2d: { type: 'boolean' },
+        viewLayer: { type: 'string', enum: ['backbone', 'all'] },
+        timeWindow: { type: 'string', enum: ['all', '7d', '30d'] },
       },
     },
     _meta: { ui: { visibility: ['app'] } },
   },
   {
     name: 'app_consolidate',
-    description: 'App-only: inspect near-duplicate memories or merge a selected pair.',
+    description: 'App-only: inspect near-duplicate memories, weave orphans/edges, supersede old versions, or merge a pair.',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['inspect', 'merge'] },
+        action: { type: 'string', enum: ['inspect', 'merge', 'weave', 'supersede'] },
         threshold: { type: 'number' },
         keep: { type: 'string' },
         drop: { type: 'string' },
+        newer: { type: 'string' },
+        older: { type: 'string' },
       },
     },
     _meta: { ui: { visibility: ['app'] } },
@@ -534,6 +546,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           initialView: view,
           initialFocus: focusEntity,
           initialQuery: query,
+          lightweight: true,
         });
         const s = payload.stats;
         // Keep trajectory result compact (< 1 MiB); full graph is also fetchable via app_get_graph
@@ -612,7 +625,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
         }
 
         const relsCreated: string[] = [];
-        if (Array.isArray(args.relations)) {
+        if (Array.isArray(args.relations) && args.relations.length > 0) {
           for (const r of args.relations as Record<string, unknown>[]) {
             const toName = String(r.to ?? '').trim();
             if (!toName) continue;
@@ -657,6 +670,11 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
               }
             }
           }
+        }
+
+        // Always anchor non-project entities to their canonical project hub so no orphans drift loose
+        if (db.ensureProjectAnchor(ent.id)) {
+          relsCreated.push(`${ent.name} —[PART_OF]→ ${ent.project}`);
         }
 
         const similarHint =
@@ -782,6 +800,15 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
       case 'memory_consolidate': {
         const action = String(args.action ?? 'inspect');
+        if (action === 'weave') {
+          const weave = db.weaveGraph({
+            semanticThreshold: args.threshold !== undefined ? Number(args.threshold) : 0.42,
+          });
+          return jsonOk(
+            `图谱自动织网完成：收容孤岛节点 ${weave.anchoredOrphans} 个、织入语义边 ${weave.peerEdgesCreated} 条（剩余孤岛 ${weave.remainingOrphans} 个）。`,
+            { ok: true, weave }
+          );
+        }
         if (action === 'merge') {
           const keep = String(args.keep ?? '').trim();
           const drop = String(args.drop ?? '').trim();
@@ -792,7 +819,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
             { ok: true, ...res }
           );
         }
-        const threshold = args.threshold !== undefined ? Number(args.threshold) : 0.68;
+        const threshold = args.threshold !== undefined ? Number(args.threshold) : 0.62;
         const pairs = db.findConsolidationCandidates(threshold);
         if (pairs.length === 0) {
           return jsonOk(`全库扫描完成（阈值 ${threshold}）：暂无发现明显重复碎片节点，图谱很干净。`, { pairs: [] });
@@ -805,7 +832,12 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
       // ── App-Only Handlers ──────────────────────────────────────────────────
       case 'app_get_graph': {
-        const payload = db.getGraphPayload();
+        // Optional single-entity lazy hydration for InspectorDrawer (avoids >1MB full-graph observation transfers)
+        if (typeof args.entityId === 'string' && args.entityId.trim()) {
+          const entity = db.getEntityById(args.entityId.trim());
+          return jsonOk('ok', { entity });
+        }
+        const payload = db.getGraphPayload({ lightweight: true });
         return jsonOk('ok', payload as unknown as Record<string, unknown>);
       }
 
@@ -831,26 +863,31 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
           observations: Array.isArray(args.observations) ? args.observations.map(String) : undefined,
         });
-        return jsonOk('ok', { entity, graph: db.getGraphPayload() });
+        db.ensureProjectAnchor(entity.id);
+        return jsonOk('ok', { entity, graph: db.getGraphPayload({ lightweight: true }) });
       }
 
       case 'app_delete_entity': {
         const ok = db.deleteEntity(String(args.id ?? ''));
-        return jsonOk('ok', { ok, graph: db.getGraphPayload() });
+        return jsonOk('ok', { ok, graph: db.getGraphPayload({ lightweight: true }) });
       }
 
       case 'app_add_observation': {
+        const entityId = String(args.entityId ?? '');
         const observation = db.addObservation(
-          String(args.entityId ?? ''),
+          entityId,
           String(args.content ?? ''),
           args.category ? String(args.category) : 'general'
         );
-        return jsonOk('ok', { observation, graph: db.getGraphPayload() });
+        const entity = db.getEntityById(entityId);
+        return jsonOk('ok', { observation, entity, graph: db.getGraphPayload({ lightweight: true }) });
       }
 
       case 'app_delete_observation': {
-        const ok = db.deleteObservation(String(args.observationId ?? ''));
-        return jsonOk('ok', { ok, graph: db.getGraphPayload() });
+        const obsId = String(args.observationId ?? '');
+        const ok = db.deleteObservation(obsId);
+        const entity = typeof args.entityId === 'string' && args.entityId ? db.getEntityById(args.entityId) : null;
+        return jsonOk('ok', { ok, entity, graph: db.getGraphPayload({ lightweight: true }) });
       }
 
       case 'app_upsert_relation': {
@@ -861,18 +898,18 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           weight: args.weight !== undefined ? Number(args.weight) : 0.7,
           description: args.description ? String(args.description) : '',
         });
-        return jsonOk('ok', { relation, graph: db.getGraphPayload() });
+        return jsonOk('ok', { relation, graph: db.getGraphPayload({ lightweight: true }) });
       }
 
       case 'app_delete_relation': {
         const ok = db.deleteRelation(String(args.relationId ?? ''));
-        return jsonOk('ok', { ok, graph: db.getGraphPayload() });
+        return jsonOk('ok', { ok, graph: db.getGraphPayload({ lightweight: true }) });
       }
 
       case 'app_sync_antigravity': {
         const paths = Array.isArray(args.workspacePaths) ? args.workspacePaths.map(String) : [];
         const report = syncAntigravityAssets(db, paths);
-        return jsonOk('ok', { report, graph: db.getGraphPayload() });
+        return jsonOk('ok', { report, graph: db.getGraphPayload({ lightweight: true }) });
       }
 
       case 'app_import_memory': {
@@ -880,7 +917,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           String(args.content ?? ''),
           args.defaultProject ? String(args.defaultProject) : '__global__'
         );
-        return jsonOk('ok', { result, graph: db.getGraphPayload() });
+        return jsonOk('ok', { result, graph: db.getGraphPayload({ lightweight: true }) });
       }
 
       case 'app_export_data': {
@@ -946,23 +983,42 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           plasticityMode: args.plasticityMode !== undefined ? Boolean(args.plasticityMode) : undefined,
           layoutMode3d: args.layoutMode3d as 'cluster' | 'timeline' | undefined,
           showEdgeLabels2d: args.showEdgeLabels2d !== undefined ? Boolean(args.showEdgeLabels2d) : undefined,
+          viewLayer: args.viewLayer as 'backbone' | 'all' | undefined,
+          timeWindow: args.timeWindow as 'all' | '7d' | '30d' | undefined,
         });
         return jsonOk('ok', { prefs: saved });
       }
 
       case 'app_consolidate': {
         const action = String(args.action ?? 'inspect');
+        if (action === 'weave') {
+          const weave = db.weaveGraph({
+            semanticThreshold: args.threshold !== undefined ? Number(args.threshold) : 0.42,
+          });
+          const pairs = db.findConsolidationCandidates(0.62);
+          return jsonOk('ok', { ok: true, weave, pairs, graph: db.getGraphPayload({ lightweight: true }) });
+        }
+        if (action === 'supersede') {
+          const newer = String(args.newer ?? '').trim();
+          const older = String(args.older ?? '').trim();
+          if (!newer || !older) return jsonOk('missing newer/older', { ok: false });
+          const sup = db.supersedeEntity(newer, older, '查重整理：保留较新版并归档旧版');
+          const pairs = db.findConsolidationCandidates(
+            args.threshold !== undefined ? Number(args.threshold) : 0.62
+          );
+          return jsonOk('ok', { ok: true, superseded: sup, pairs, graph: db.getGraphPayload({ lightweight: true }) });
+        }
         if (action === 'merge') {
           const keep = String(args.keep ?? '').trim();
           const drop = String(args.drop ?? '').trim();
           if (!keep || !drop) return jsonOk('missing keep/drop', { ok: false });
           const res = db.mergeEntities(keep, drop);
           const pairs = db.findConsolidationCandidates(
-            args.threshold !== undefined ? Number(args.threshold) : 0.68
+            args.threshold !== undefined ? Number(args.threshold) : 0.62
           );
-          return jsonOk('ok', { ok: true, merged: res, pairs, graph: db.getGraphPayload() });
+          return jsonOk('ok', { ok: true, merged: res, pairs, graph: db.getGraphPayload({ lightweight: true }) });
         }
-        const threshold = args.threshold !== undefined ? Number(args.threshold) : 0.68;
+        const threshold = args.threshold !== undefined ? Number(args.threshold) : 0.62;
         const pairs = db.findConsolidationCandidates(threshold);
         return jsonOk('ok', { pairs });
       }
@@ -986,6 +1042,8 @@ interface StoredUiPrefs {
   plasticityMode?: boolean;
   layoutMode3d?: 'cluster' | 'timeline';
   showEdgeLabels2d?: boolean;
+  viewLayer?: 'backbone' | 'all';
+  timeWindow?: 'all' | '7d' | '30d';
 }
 
 function loadUiPrefs(dir: string): StoredUiPrefs {
@@ -1023,7 +1081,7 @@ async function ensureLocalRerankerRunning(): Promise<void> {
       .catch(() => false);
     if (ok) return;
     const launcher = process.env.MEMORY_ATLAS_RERANKER_LAUNCHER || '';
-    if (process.platform === 'win32' && launcher && fs.existsSync(launcher)) {
+    if (process.platform === 'win32' && fs.existsSync(launcher)) {
       const child = spawn('wscript.exe', [launcher], {
         detached: true,
         stdio: 'ignore',

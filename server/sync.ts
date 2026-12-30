@@ -86,6 +86,11 @@ function extractBulletsAndHeadings(content: string, limit = 8): string[] {
 function inferProjectFromText(filePath: string, _content: string): string {
   try {
     const normalized = path.normalize(filePath);
+    const normSlash = normalized.replace(/\\/g, '/').toLowerCase();
+    // Do not misroute ~/.gemini/antigravity/brain/<convId>/*.md artifacts into "Antigravity"
+    if (normSlash.includes('/.gemini/antigravity/brain/')) {
+      return '__global__';
+    }
     const dirName = path.basename(path.dirname(normalized));
     if (dirName && dirName.length >= 2 && !/^[A-Za-z]:?$/.test(dirName) && dirName !== '.gemini') {
       return dirName;
@@ -175,13 +180,13 @@ function upsertDeduplicatedHandoverAtom(
   const similar = db.findSimilarEntities(params.name, `${params.summary} ${params.observations.join(' ')}`, {
     entityType: params.entityType,
     project: params.project,
-    threshold: 0.62,
+    threshold: 0.66,
     limit: 3,
   });
 
   const matchedCandidate = similar.find((c) => {
     const sameSrc = c.entity.source === 'sync' && sameNormalizedPath(c.entity.sourcePath, params.filePath);
-    return sameSrc ? c.similarity >= 0.62 : c.similarity >= 0.70;
+    return sameSrc ? c.similarity >= 0.66 : c.similarity >= 0.74;
   });
 
   if (matchedCandidate) {
@@ -258,14 +263,17 @@ function ingestHandoverInsights(
     [project.toLowerCase()]
   );
 
-  // Parse pitfalls section if present
+  const docTitle = extractMarkdownTitle(text, path.basename(filePath, '.md'));
+  const docTarget = docEntityId || db.resolveEntityId(docTitle);
+
+  // Parse pitfalls section if present (keep as active leaves attached to handover doc/hub, NOT auto-pinned!)
   const pitfallMatch = text.match(/##\s*[^\n]*(?:踩坑|避坑|坑点)[^\n]*\n([\s\S]*?)(?=\n##\s|$)/);
   if (pitfallMatch) {
     const lines = pitfallMatch[1]
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => /^[-*]\s+\*\*/.test(l));
-    for (const line of lines.slice(0, 8)) {
+    for (const line of lines.slice(0, 6)) {
       const m = line.match(/^[-*]\s+\*\*(.+?)\*\*[：:]\s*(.+)$/);
       if (!m) continue;
       const title = m[1].replace(/`/g, '').trim();
@@ -275,8 +283,8 @@ function ingestHandoverInsights(
         entityType: 'pitfall',
         project: projectHubName,
         summary: body.slice(0, 180),
-        importance: 4,
-        status: 'pinned',
+        importance: 3,
+        status: 'active',
         filePath,
         tags: ['避坑', projectHubName],
         observations: [body],
@@ -288,10 +296,10 @@ function ingestHandoverInsights(
       try {
         db.upsertRelation({
           from: res.id,
-          to: projectHubName,
-          relationType: 'PART_OF',
-          weight: 0.85,
-          description: '项目关键避坑记录',
+          to: docTarget || projectHubName,
+          relationType: docTarget ? 'DOCUMENTS' : 'PART_OF',
+          weight: 0.78,
+          description: docTarget ? '源自交接摘要避坑记录' : '项目关键避坑记录',
         });
       } catch {
         // ignore
@@ -300,8 +308,6 @@ function ingestHandoverInsights(
   }
 
   // Atomic section chunking: split substantive ### subsections into atomic decision/paper nodes
-  const docTitle = extractMarkdownTitle(text, path.basename(filePath, '.md'));
-  const docTarget = docEntityId || db.resolveEntityId(docTitle);
   const subSections = text.split(/\n(?=###\s+)/);
   for (const rawSec of subSections.slice(1)) {
     // Stop cleanly before the next ## level-2 heading so later sections never bleed in
@@ -310,11 +316,11 @@ function ingestHandoverInsights(
     if (!headerMatch) continue;
     const rawHeading = headerMatch[1].replace(/[`*]/g, '').trim();
     const cleanHeading = rawHeading
-      .replace(/^(?:\d+(?:\.\d+)*\.?\s+|[一二三四五六七八九十]+[、.．]\s*)/, '')
+      .replace(/^(?:\d+(?:\.\d+)*\.?\s+|[A-Za-z][.、)]\s+|[一二三四五六七八九十]+[、.．]\s*)/, '')
       .replace(/(?:\[|（|\()(?:取代|替代|supersedes)[：:][^\]）)]+(?:\]|）|\))/gi, '')
       .trim();
     if (cleanHeading.length < 3 || cleanHeading.length > 72) continue;
-    if (/^(?:下一步|待办|next steps|状态|目录|附录|原始日志|回查索引)/i.test(cleanHeading)) continue;
+    if (/^(?:下一步|待办|next steps|状态|目录|附录|原始日志|回查索引|文件清单|产物清单|关键文件|支线.*文件|部署与环境拓扑)/i.test(cleanHeading)) continue;
 
     const bodyLines = sec
       .split(/\r?\n/)
@@ -548,7 +554,7 @@ export function syncAntigravityAssets(db: MemoryDatabase, workspacePaths: string
         entityType: 'tool',
         project: 'Antigravity 工具链',
         summary: (manifest.description || `Antigravity 全局插件 ${dir.name}`).slice(0, 220),
-        importance: ['clean-typography', 'context-hygiene', 'partner-persona', 'memory-atlas'].includes(dir.name)
+        importance: ['memory-atlas', 'context-ring', 'usage-pulse'].includes(dir.name)
           ? 4
           : 3,
         status: 'active',
@@ -556,6 +562,7 @@ export function syncAntigravityAssets(db: MemoryDatabase, workspacePaths: string
         sourcePath: manifestPath,
         tags: ['plugin', dir.name],
         observations,
+        replaceObservations: true,
       });
       report.pluginsSynced++;
 
@@ -585,11 +592,12 @@ export function syncAntigravityAssets(db: MemoryDatabase, workspacePaths: string
             project: 'Antigravity 工具链',
             summary: `来自插件 ${dir.name} 的全局常驻行为规范`,
             importance: 4,
-            status: 'pinned',
+            status: 'active',
             source: 'sync',
             sourcePath: rulePath,
             tags: ['rule', dir.name],
             observations: ruleObs,
+            replaceObservations: true,
           });
           report.rulesSynced++;
 
@@ -606,9 +614,7 @@ export function syncAntigravityAssets(db: MemoryDatabase, workspacePaths: string
             // ignore
           }
 
-          // Extract user preference & research threads from partner-persona if present
-          if (dir.name === 'partner-persona') {
-}
+          
         }
       }
     }
@@ -652,6 +658,7 @@ export function syncAntigravityAssets(db: MemoryDatabase, workspacePaths: string
           sourcePath: fullPath,
           tags: ['artifact', projectHubName !== '__global__' ? projectHubName : 'general'],
           observations: obs,
+          replaceObservations: true,
         });
         report.artifactsSynced++;
 
@@ -794,3 +801,4 @@ export function syncAntigravityAssets(db: MemoryDatabase, workspacePaths: string
 
   return report;
 }
+

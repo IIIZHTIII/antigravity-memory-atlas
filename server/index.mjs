@@ -14391,7 +14391,7 @@ var VALID_ENTITY_TYPES = /* @__PURE__ */ new Set([
   "artifact",
   "person"
 ]);
-var VECTOR_DIM = 256;
+var VECTOR_DIM = 512;
 var STOPWORDS = /* @__PURE__ */ new Set([
   // Common Chinese conversational / meta fillers that cause false FTS collisions
   "\u4EC0\u4E48",
@@ -14425,14 +14425,12 @@ var STOPWORDS = /* @__PURE__ */ new Set([
   "\u521A\u521A",
   "\u987A\u624B",
   "\u76F4\u63A5",
-  "\u4E00\u4E0B",
   "\u4E00\u4E9B",
   "\u4ED4\u7EC6",
   "\u68C0\u67E5",
   "\u770B\u770B",
   "\u5E2E\u6211",
   "\u5E2E\u5FD9",
-  "\u4E00\u4E0B",
   "\u65B9\u5411",
   "\u95EE\u9898",
   "\u60C5\u51B5",
@@ -14527,7 +14525,7 @@ function tokenizeText(text) {
           const bi = run.slice(i, i + 2);
           if (!STOPWORDS.has(bi)) tokens.push(bi);
         }
-        if (i + 2 < run.length && run.length <= 12) {
+        if (i + 2 < run.length && run.length <= 64) {
           const tri = run.slice(i, i + 3);
           if (!STOPWORDS.has(tri)) tokens.push(tri);
         }
@@ -14556,10 +14554,10 @@ function computeEmbedding(parts) {
       const specificity = tok.length >= 2 ? 1.5 : 0.6;
       const h1 = fnv1a(tok);
       const h2 = fnv1a(tok + "#2");
-      const idx1 = h1 % VECTOR_DIM;
-      const sign1 = (h1 & 1) === 0 ? 1 : -1;
-      const idx2 = h2 % VECTOR_DIM;
-      const sign2 = (h2 & 1) === 0 ? 1 : -1;
+      const idx1 = h1 & VECTOR_DIM - 1;
+      const sign1 = (h1 >>> 16 & 1) === 0 ? 1 : -1;
+      const idx2 = h2 & VECTOR_DIM - 1;
+      const sign2 = (h2 >>> 16 & 1) === 0 ? 1 : -1;
       vec[idx1] += sign1 * part.weight * specificity;
       vec[idx2] += sign2 * part.weight * specificity * 0.5;
     }
@@ -14571,6 +14569,17 @@ function computeEmbedding(parts) {
     for (let i = 0; i < VECTOR_DIM; i++) vec[i] /= norm;
   }
   return vec;
+}
+function tokenOverlapStats(textA, textB) {
+  const setA = new Set(tokenizeText(textA).filter((t) => t.length >= 2));
+  const setB = new Set(tokenizeText(textB).filter((t) => t.length >= 2));
+  if (setA.size === 0 || setB.size === 0) return { shared: 0, jaccard: 0 };
+  let shared = 0;
+  for (const t of setA) {
+    if (setB.has(t)) shared++;
+  }
+  const union2 = setA.size + setB.size - shared;
+  return { shared, jaccard: union2 > 0 ? shared / union2 : 0 };
 }
 function cosineSimilarity(a, b) {
   let dot = 0;
@@ -14671,6 +14680,14 @@ var MemoryDatabase = class {
         value TEXT NOT NULL
       );
     `);
+    const VEC_SCHEMA = "512_unbiased_v2";
+    if (this.getMeta("vec_schema") !== VEC_SCHEMA) {
+      const cntRow = this.db.prepare("SELECT COUNT(*) AS c FROM entities").get();
+      if (cntRow && Number(cntRow.c) > 0) {
+        this.reindexAll();
+      }
+      this.setMeta("vec_schema", VEC_SCHEMA);
+    }
   }
   getMeta(key) {
     const row = this.db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
@@ -14992,6 +15009,7 @@ var MemoryDatabase = class {
     const vecRows = this.db.prepare("SELECT entity_id, vector_blob FROM entity_vectors").all();
     const all = new Map(this.getAllEntities().map((e) => [e.id, e]));
     const hits = [];
+    const queryText = `${name} ${summary}`;
     for (const r of vecRows) {
       if (opts?.excludeId && r.entity_id === opts.excludeId) continue;
       const ent = all.get(r.entity_id);
@@ -15003,7 +15021,10 @@ var MemoryDatabase = class {
       const arr = new Float32Array(bytes.buffer, bytes.byteOffset, VECTOR_DIM);
       const sim = cosineSimilarity(qVec, arr);
       if (sim >= threshold) {
-        hits.push({ entity: ent, similarity: Number(sim.toFixed(4)) });
+        const ov = tokenOverlapStats(queryText, `${ent.name} ${ent.summary}`);
+        if (ov.shared >= 2 || ov.jaccard >= 0.22 || sim >= 0.84) {
+          hits.push({ entity: ent, similarity: Number(sim.toFixed(4)) });
+        }
       }
     }
     hits.sort((a, b) => b.similarity - a.similarity);
@@ -15086,9 +15107,175 @@ var MemoryDatabase = class {
     return { kept: this.getEntityById(keepId), observationsMoved, relationsMoved };
   }
   /**
-   * Scan active graph for potential duplicate/overlapping entity pairs.
+   * Ensure a non-project entity is anchored to its canonical project hub via PART_OF,
+   * preventing isolated orphans in the graph.
    */
-  findConsolidationCandidates(threshold = 0.68) {
+  ensureProjectAnchor(entityId) {
+    const ent = this.getEntityById(entityId);
+    if (!ent || ent.status === "archived" || ent.entityType === "project") return false;
+    const proj = (ent.project || "").trim();
+    if (!proj || proj === "__global__") return false;
+    const rootProj = proj.includes("/") ? proj.split("/")[0].trim() : proj;
+    let hub = this.getEntityByName(proj) ?? (rootProj !== proj ? this.getEntityByName(rootProj) : null);
+    if (!hub || hub.entityType !== "project") {
+      hub = this.upsertEntity({
+        name: rootProj,
+        entityType: "project",
+        project: rootProj,
+        summary: `${rootProj} \u9879\u76EE\u77E5\u8BC6\u67A2\u7EBD\u4E0E\u6838\u5FC3\u6C89\u6DC0`,
+        importance: 5,
+        status: "pinned",
+        source: "sync",
+        tags: [rootProj.toLowerCase()]
+      });
+    }
+    if (hub.id === ent.id) return false;
+    const exists = this.db.prepare("SELECT 1 FROM relations WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?) LIMIT 1").get(ent.id, hub.id, hub.id, ent.id);
+    if (exists) return false;
+    this.upsertRelation({
+      from: ent.id,
+      to: hub.id,
+      relationType: "PART_OF",
+      weight: 0.78,
+      description: "\u81EA\u52A8\u5F52\u5C5E\u9879\u76EE\u67A2\u7EBD"
+    });
+    return true;
+  }
+  /**
+   * Graph Health & Weaving Engine:
+   * 1. Anchor all isolated non-project active nodes to their canonical project hub.
+   * 2. Weave high-confidence peer-to-peer semantic edges (within same project) using
+   *    unbiased 512-dim cosine similarity + lexical token overlap so star leaves become
+   *    cohesive topical sub-clusters without hairball bloat.
+   */
+  weaveGraph(opts) {
+    const semThreshold = opts?.semanticThreshold ?? 0.42;
+    const maxPeerPerNode = opts?.maxPeerEdgesPerNode ?? 3;
+    const maxTotalNew = opts?.maxTotalNewEdges ?? 180;
+    let anchoredOrphans = 0;
+    const allBefore = this.getAllEntities().filter((e) => e.status !== "archived");
+    const relsBefore = this.getAllRelations();
+    const degMap = /* @__PURE__ */ new Map();
+    const existingPairs = /* @__PURE__ */ new Set();
+    const peerEdgeCount = /* @__PURE__ */ new Map();
+    const activeIds = new Set(allBefore.map((e) => e.id));
+    const entById = new Map(allBefore.map((e) => [e.id, e]));
+    for (const r of relsBefore) {
+      if (!activeIds.has(r.fromId) || !activeIds.has(r.toId)) continue;
+      degMap.set(r.fromId, (degMap.get(r.fromId) ?? 0) + 1);
+      degMap.set(r.toId, (degMap.get(r.toId) ?? 0) + 1);
+      const pairKey = r.fromId < r.toId ? `${r.fromId}::${r.toId}` : `${r.toId}::${r.fromId}`;
+      existingPairs.add(pairKey);
+      const fe = entById.get(r.fromId);
+      const te = entById.get(r.toId);
+      if (fe && te && fe.entityType !== "project" && te.entityType !== "project" && r.relationType !== "DOCUMENTS") {
+        peerEdgeCount.set(r.fromId, (peerEdgeCount.get(r.fromId) ?? 0) + 1);
+        peerEdgeCount.set(r.toId, (peerEdgeCount.get(r.toId) ?? 0) + 1);
+      }
+    }
+    for (const e of allBefore) {
+      if (e.entityType === "project") continue;
+      if ((degMap.get(e.id) ?? 0) === 0) {
+        if (this.ensureProjectAnchor(e.id)) {
+          anchoredOrphans++;
+          degMap.set(e.id, 1);
+        }
+      }
+    }
+    const vecRows = this.db.prepare("SELECT entity_id, vector_blob FROM entity_vectors").all();
+    const vecMap = /* @__PURE__ */ new Map();
+    for (const r of vecRows) {
+      if (r.vector_blob && r.vector_blob.byteLength === VECTOR_DIM * 4) {
+        vecMap.set(r.entity_id, new Float32Array(r.vector_blob.buffer, r.vector_blob.byteOffset, VECTOR_DIM));
+      }
+    }
+    const candidates = [];
+    const peers = this.getAllEntities().filter(
+      (e) => e.status !== "archived" && e.entityType !== "project" && e.entityType !== "rule"
+    );
+    const byProject = /* @__PURE__ */ new Map();
+    for (const e of peers) {
+      const rootProj = e.project.includes("/") ? e.project.split("/")[0] : e.project;
+      const list = byProject.get(rootProj) ?? [];
+      list.push(e);
+      byProject.set(rootProj, list);
+    }
+    for (const group of byProject.values()) {
+      for (let i = 0; i < group.length; i++) {
+        const a = group[i];
+        const va = vecMap.get(a.id);
+        if (!va) continue;
+        const textA = `${a.name} ${a.summary} ${a.tags.join(" ")}`;
+        for (let j = i + 1; j < group.length; j++) {
+          const b = group[j];
+          const pairKey = a.id < b.id ? `${a.id}::${b.id}` : `${b.id}::${a.id}`;
+          if (existingPairs.has(pairKey)) continue;
+          const vb = vecMap.get(b.id);
+          if (!vb) continue;
+          const sim = cosineSimilarity(va, vb);
+          if (sim < semThreshold) continue;
+          const textB = `${b.name} ${b.summary} ${b.tags.join(" ")}`;
+          const ov = tokenOverlapStats(textA, textB);
+          if (ov.shared < 2 && ov.jaccard < 0.16) continue;
+          let relType = "RELATES_TO";
+          if (a.entityType === "decision" && b.entityType === "pitfall") relType = "SOLVES";
+          else if (b.entityType === "decision" && a.entityType === "pitfall") relType = "SOLVES";
+          else if (a.entityType === "paper" && b.entityType === "paper") relType = "EXTENDS";
+          else if (a.entityType === "decision" && b.entityType === "tool") relType = "USES";
+          candidates.push({ a, b, sim, relType });
+        }
+      }
+    }
+    candidates.sort((x, y) => y.sim - x.sim);
+    let peerEdgesCreated = 0;
+    for (const c of candidates) {
+      if (peerEdgesCreated >= maxTotalNew) break;
+      const ca = peerEdgeCount.get(c.a.id) ?? 0;
+      const cb = peerEdgeCount.get(c.b.id) ?? 0;
+      if (ca >= maxPeerPerNode || cb >= maxPeerPerNode) continue;
+      const pairKey = c.a.id < c.b.id ? `${c.a.id}::${c.b.id}` : `${c.b.id}::${c.a.id}`;
+      if (existingPairs.has(pairKey)) continue;
+      try {
+        const fromId = c.relType === "SOLVES" && c.b.entityType === "decision" ? c.b.id : c.a.id;
+        const toId = fromId === c.a.id ? c.b.id : c.a.id;
+        this.upsertRelation({
+          from: fromId,
+          to: toId,
+          relationType: c.relType,
+          weight: Number(Math.min(0.88, Math.max(0.55, c.sim)).toFixed(2)),
+          description: `\u8BED\u4E49\u81EA\u52A8\u7EC7\u7F51 (sim=${c.sim.toFixed(2)})`
+        });
+        existingPairs.add(pairKey);
+        peerEdgeCount.set(c.a.id, ca + 1);
+        peerEdgeCount.set(c.b.id, cb + 1);
+        peerEdgesCreated++;
+      } catch {
+      }
+    }
+    const finalActive = this.getAllEntities().filter((e) => e.status !== "archived");
+    const finalActiveIds = new Set(finalActive.map((e) => e.id));
+    const finalDeg = /* @__PURE__ */ new Map();
+    for (const r of this.getAllRelations()) {
+      if (finalActiveIds.has(r.fromId) && finalActiveIds.has(r.toId)) {
+        finalDeg.set(r.fromId, (finalDeg.get(r.fromId) ?? 0) + 1);
+        finalDeg.set(r.toId, (finalDeg.get(r.toId) ?? 0) + 1);
+      }
+    }
+    const remainingOrphans = finalActive.filter((e) => e.entityType !== "project" && (finalDeg.get(e.id) ?? 0) === 0).length;
+    if (anchoredOrphans > 0 || peerEdgesCreated > 0) {
+      this.logActivity(
+        "weave",
+        null,
+        "Graph Weave",
+        `\u6536\u5BB9\u5B64\u5C9B ${anchoredOrphans} \u4E2A \xB7 \u7EC7\u5165\u8BED\u4E49\u8FB9 ${peerEdgesCreated} \u6761`
+      );
+    }
+    return { anchoredOrphans, peerEdgesCreated, remainingOrphans };
+  }
+  /**
+   * Scan active graph for potential duplicate/overlapping entity pairs (same-type & high-confidence cross-type).
+   */
+  findConsolidationCandidates(threshold = 0.62) {
     const entities = this.getAllEntities().filter((e) => e.status !== "archived" && e.entityType !== "project");
     const vecRows = this.db.prepare("SELECT entity_id, vector_blob FROM entity_vectors").all();
     const vecMap = /* @__PURE__ */ new Map();
@@ -15104,21 +15291,23 @@ var MemoryDatabase = class {
       if (!va) continue;
       for (let j = i + 1; j < entities.length; j++) {
         const b = entities[j];
-        if (a.entityType !== b.entityType) continue;
+        const sameType = a.entityType === b.entityType;
+        const needed = sameType ? threshold : Math.min(0.82, threshold + 0.08);
         const vb = vecMap.get(b.id);
         if (!vb) continue;
         const sim = cosineSimilarity(va, vb);
-        if (sim >= threshold) {
-          pairs.push({
-            entityA: { id: a.id, name: a.name, entityType: a.entityType, project: a.project },
-            entityB: { id: b.id, name: b.name, entityType: b.entityType, project: b.project },
-            similarity: Number(sim.toFixed(4))
-          });
-        }
+        if (sim < needed) continue;
+        const ov = tokenOverlapStats(`${a.name} ${a.summary}`, `${b.name} ${b.summary}`);
+        if (ov.shared < 2 && ov.jaccard < 0.22 && sim < 0.85) continue;
+        pairs.push({
+          entityA: { id: a.id, name: a.name, entityType: a.entityType, project: a.project, updatedAt: a.updatedAt },
+          entityB: { id: b.id, name: b.name, entityType: b.entityType, project: b.project, updatedAt: b.updatedAt },
+          similarity: Number(sim.toFixed(4))
+        });
       }
     }
     pairs.sort((x, y) => y.similarity - x.similarity);
-    return pairs.slice(0, 12);
+    return pairs.slice(0, 15);
   }
   getAllEntities() {
     const entRows = this.db.prepare("SELECT * FROM entities ORDER BY importance DESC, updated_at DESC").all();
@@ -15162,9 +15351,17 @@ var MemoryDatabase = class {
     }));
   }
   getGraphPayload(options) {
-    const entities = this.getAllEntities();
+    const fullEntities = this.getAllEntities();
     const relations = this.getAllRelations();
-    const stats = this.computeStats(entities, relations);
+    const stats = this.computeStats(fullEntities, relations);
+    const entities = options?.lightweight ? fullEntities.map((e) => ({
+      ...e,
+      observationCount: e.observations.length,
+      observations: []
+    })) : fullEntities.map((e) => ({
+      ...e,
+      observationCount: e.observations.length
+    }));
     return {
       entities,
       relations,
@@ -15243,7 +15440,7 @@ var MemoryDatabase = class {
       const ftsExpr = queryTokens.map((t) => `"${t.replace(/"/g, "")}"`).join(" OR ");
       try {
         const rows = this.db.prepare(
-          `SELECT entity_id, bm25(memory_fts, 3.0, 1.0, 2.0) AS rank
+          `SELECT entity_id, bm25(memory_fts, 0.0, 3.0, 1.0, 2.0) AS rank
              FROM memory_fts
              WHERE memory_fts MATCH ?
              ORDER BY rank ASC
@@ -15307,6 +15504,38 @@ var MemoryDatabase = class {
         semanticScore: Number(sem.toFixed(4)),
         matchedObservations: matchedObs
       });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    const scoreById = new Map(scored.map((s) => [s.entity.id, s]));
+    const seeds = scored.slice(0, 8);
+    for (const seed of seeds) {
+      if (seed.score < 0.28) continue;
+      for (const r of allRelations) {
+        if (r.relationType === "PART_OF" && seed.entity.entityType === "project") continue;
+        const nbId = r.fromId === seed.entity.id ? r.toId : r.toId === seed.entity.id ? r.fromId : null;
+        if (!nbId) continue;
+        const nbEnt = entityMap.get(nbId);
+        if (!nbEnt || nbEnt.entityType === "project" || nbEnt.entityType === "rule") continue;
+        if (!includeArchived && nbEnt.status === "archived") continue;
+        if (opts?.project && opts.project !== "all" && nbEnt.project !== opts.project && nbEnt.project !== "__global__") {
+          continue;
+        }
+        const boost = Math.min(0.18, seed.score * (r.weight || 0.65) * 0.16);
+        const existing = scoreById.get(nbId);
+        if (existing) {
+          existing.score = Number((existing.score + boost).toFixed(4));
+        } else if (boost >= 0.12) {
+          const item = {
+            entity: nbEnt,
+            score: Number(boost.toFixed(4)),
+            ftsScore: 0,
+            semanticScore: Number((vecScores.get(nbId) ?? 0).toFixed(4)),
+            matchedObservations: []
+          };
+          scoreById.set(nbId, item);
+          scored.push(item);
+        }
+      }
     }
     scored.sort((a, b) => b.score - a.score);
     const top = scored.slice(0, limit);
@@ -16062,6 +16291,10 @@ function extractBulletsAndHeadings(content, limit = 8) {
 function inferProjectFromText(filePath, _content) {
   try {
     const normalized = path3.normalize(filePath);
+    const normSlash = normalized.replace(/\\/g, "/").toLowerCase();
+    if (normSlash.includes("/.gemini/antigravity/brain/")) {
+      return "__global__";
+    }
     const dirName = path3.basename(path3.dirname(normalized));
     if (dirName && dirName.length >= 2 && !/^[A-Za-z]:?$/.test(dirName) && dirName !== ".gemini") {
       return dirName;
@@ -16127,12 +16360,12 @@ function upsertDeduplicatedHandoverAtom(db2, params) {
   const similar = db2.findSimilarEntities(params.name, `${params.summary} ${params.observations.join(" ")}`, {
     entityType: params.entityType,
     project: params.project,
-    threshold: 0.62,
+    threshold: 0.66,
     limit: 3
   });
   const matchedCandidate = similar.find((c) => {
     const sameSrc = c.entity.source === "sync" && sameNormalizedPath(c.entity.sourcePath, params.filePath);
-    return sameSrc ? c.similarity >= 0.62 : c.similarity >= 0.7;
+    return sameSrc ? c.similarity >= 0.66 : c.similarity >= 0.74;
   });
   if (matchedCandidate) {
     const target = matchedCandidate.entity;
@@ -16194,10 +16427,12 @@ function ingestHandoverInsights(db2, filePath, docEntityId) {
     `${projectHubName} \u9879\u76EE\u4E3B\u7EBF\u4E0E\u5173\u952E\u6210\u679C\u6C47\u603B`,
     [project.toLowerCase()]
   );
+  const docTitle = extractMarkdownTitle(text, path3.basename(filePath, ".md"));
+  const docTarget = docEntityId || db2.resolveEntityId(docTitle);
   const pitfallMatch = text.match(/##\s*[^\n]*(?:踩坑|避坑|坑点)[^\n]*\n([\s\S]*?)(?=\n##\s|$)/);
   if (pitfallMatch) {
     const lines = pitfallMatch[1].split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[-*]\s+\*\*/.test(l));
-    for (const line of lines.slice(0, 8)) {
+    for (const line of lines.slice(0, 6)) {
       const m = line.match(/^[-*]\s+\*\*(.+?)\*\*[：:]\s*(.+)$/);
       if (!m) continue;
       const title = m[1].replace(/`/g, "").trim();
@@ -16207,8 +16442,8 @@ function ingestHandoverInsights(db2, filePath, docEntityId) {
         entityType: "pitfall",
         project: projectHubName,
         summary: body.slice(0, 180),
-        importance: 4,
-        status: "pinned",
+        importance: 3,
+        status: "active",
         filePath,
         tags: ["\u907F\u5751", projectHubName],
         observations: [body]
@@ -16220,26 +16455,24 @@ function ingestHandoverInsights(db2, filePath, docEntityId) {
       try {
         db2.upsertRelation({
           from: res.id,
-          to: projectHubName,
-          relationType: "PART_OF",
-          weight: 0.85,
-          description: "\u9879\u76EE\u5173\u952E\u907F\u5751\u8BB0\u5F55"
+          to: docTarget || projectHubName,
+          relationType: docTarget ? "DOCUMENTS" : "PART_OF",
+          weight: 0.78,
+          description: docTarget ? "\u6E90\u81EA\u4EA4\u63A5\u6458\u8981\u907F\u5751\u8BB0\u5F55" : "\u9879\u76EE\u5173\u952E\u907F\u5751\u8BB0\u5F55"
         });
       } catch {
       }
     }
   }
-  const docTitle = extractMarkdownTitle(text, path3.basename(filePath, ".md"));
-  const docTarget = docEntityId || db2.resolveEntityId(docTitle);
   const subSections = text.split(/\n(?=###\s+)/);
   for (const rawSec of subSections.slice(1)) {
     const sec = rawSec.split(/\n#{1,2}\s+/)[0];
     const headerMatch = sec.match(/^###\s+(.+)/);
     if (!headerMatch) continue;
     const rawHeading = headerMatch[1].replace(/[`*]/g, "").trim();
-    const cleanHeading = rawHeading.replace(/^(?:\d+(?:\.\d+)*\.?\s+|[一二三四五六七八九十]+[、.．]\s*)/, "").replace(/(?:\[|（|\()(?:取代|替代|supersedes)[：:][^\]）)]+(?:\]|）|\))/gi, "").trim();
+    const cleanHeading = rawHeading.replace(/^(?:\d+(?:\.\d+)*\.?\s+|[A-Za-z][.、)]\s+|[一二三四五六七八九十]+[、.．]\s*)/, "").replace(/(?:\[|（|\()(?:取代|替代|supersedes)[：:][^\]）)]+(?:\]|）|\))/gi, "").trim();
     if (cleanHeading.length < 3 || cleanHeading.length > 72) continue;
-    if (/^(?:下一步|待办|next steps|状态|目录|附录|原始日志|回查索引)/i.test(cleanHeading)) continue;
+    if (/^(?:下一步|待办|next steps|状态|目录|附录|原始日志|回查索引|文件清单|产物清单|关键文件|支线.*文件|部署与环境拓扑)/i.test(cleanHeading)) continue;
     const bodyLines = sec.split(/\r?\n/).slice(1).map((l) => l.trim()).filter((l) => /^[-*\d.]+\s+/.test(l)).map((l) => l.replace(/^[-*\d.]+\s+/, "").replace(/\*\*/g, "").replace(/`/g, "").trim()).filter((l) => l.length >= 12 && l.length <= 240);
     if (bodyLines.length < 2) continue;
     const isPaperSec = /论文|超图|实验|hyper|rag|方法|基线|模块/i.test(cleanHeading + " " + bodyLines[0]);
@@ -16423,12 +16656,13 @@ function syncAntigravityAssets(db2, workspacePaths = []) {
         entityType: "tool",
         project: "Antigravity \u5DE5\u5177\u94FE",
         summary: (manifest.description || `Antigravity \u5168\u5C40\u63D2\u4EF6 ${dir.name}`).slice(0, 220),
-        importance: ["clean-typography", "context-hygiene", "partner-persona", "memory-atlas"].includes(dir.name) ? 4 : 3,
+        importance: ["memory-atlas", "context-ring", "usage-pulse"].includes(dir.name) ? 4 : 3,
         status: "active",
         source: "sync",
         sourcePath: manifestPath,
         tags: ["plugin", dir.name],
-        observations
+        observations,
+        replaceObservations: true
       });
       report.pluginsSynced++;
       try {
@@ -16454,11 +16688,12 @@ function syncAntigravityAssets(db2, workspacePaths = []) {
             project: "Antigravity \u5DE5\u5177\u94FE",
             summary: `\u6765\u81EA\u63D2\u4EF6 ${dir.name} \u7684\u5168\u5C40\u5E38\u9A7B\u884C\u4E3A\u89C4\u8303`,
             importance: 4,
-            status: "pinned",
+            status: "active",
             source: "sync",
             sourcePath: rulePath,
             tags: ["rule", dir.name],
-            observations: ruleObs
+            observations: ruleObs,
+            replaceObservations: true
           });
           report.rulesSynced++;
           try {
@@ -16471,8 +16706,6 @@ function syncAntigravityAssets(db2, workspacePaths = []) {
             });
             report.relationsCreated++;
           } catch {
-          }
-          if (dir.name === "partner-persona") {
           }
         }
       }
@@ -16511,7 +16744,8 @@ function syncAntigravityAssets(db2, workspacePaths = []) {
           source: "sync",
           sourcePath: fullPath,
           tags: ["artifact", projectHubName !== "__global__" ? projectHubName : "general"],
-          observations: obs
+          observations: obs,
+          replaceObservations: true
         });
         report.artifactsSynced++;
         if (projectHubName !== "__global__") {
@@ -16855,8 +17089,13 @@ var TOOLS = [
   // ── App-Only Tools (hidden from model, zero context overhead) ──────────────
   {
     name: "app_get_graph",
-    description: "App-only: fetch full memory graph payload and analytics.",
-    inputSchema: { type: "object", properties: {} },
+    description: "App-only: get lightweight graph skeleton, or pass entityId to lazy-load full entity observations.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        entityId: { type: "string" }
+      }
+    },
     _meta: { ui: { visibility: ["app"] } }
   },
   {
@@ -16922,7 +17161,10 @@ var TOOLS = [
     inputSchema: {
       type: "object",
       required: ["observationId"],
-      properties: { observationId: { type: "string" } }
+      properties: {
+        observationId: { type: "string" },
+        entityId: { type: "string" }
+      }
     },
     _meta: { ui: { visibility: ["app"] } }
   },
@@ -17046,21 +17288,25 @@ var TOOLS = [
         showLabels3d: { type: "boolean" },
         plasticityMode: { type: "boolean" },
         layoutMode3d: { type: "string", enum: ["cluster", "timeline"] },
-        showEdgeLabels2d: { type: "boolean" }
+        showEdgeLabels2d: { type: "boolean" },
+        viewLayer: { type: "string", enum: ["backbone", "all"] },
+        timeWindow: { type: "string", enum: ["all", "7d", "30d"] }
       }
     },
     _meta: { ui: { visibility: ["app"] } }
   },
   {
     name: "app_consolidate",
-    description: "App-only: inspect near-duplicate memories or merge a selected pair.",
+    description: "App-only: inspect near-duplicate memories, weave orphans/edges, supersede old versions, or merge a pair.",
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["inspect", "merge"] },
+        action: { type: "string", enum: ["inspect", "merge", "weave", "supersede"] },
         threshold: { type: "number" },
         keep: { type: "string" },
-        drop: { type: "string" }
+        drop: { type: "string" },
+        newer: { type: "string" },
+        older: { type: "string" }
       }
     },
     _meta: { ui: { visibility: ["app"] } }
@@ -17121,7 +17367,8 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
         const payload = db.getGraphPayload({
           initialView: view,
           initialFocus: focusEntity,
-          initialQuery: query
+          initialQuery: query,
+          lightweight: true
         });
         const s = payload.stats;
         const serializedSize = Buffer.byteLength(JSON.stringify(payload), "utf-8");
@@ -17185,7 +17432,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           }
         }
         const relsCreated = [];
-        if (Array.isArray(args.relations)) {
+        if (Array.isArray(args.relations) && args.relations.length > 0) {
           for (const r of args.relations) {
             const toName = String(r.to ?? "").trim();
             if (!toName) continue;
@@ -17225,6 +17472,9 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
               }
             }
           }
+        }
+        if (db.ensureProjectAnchor(ent.id)) {
+          relsCreated.push(`${ent.name} \u2014[PART_OF]\u2192 ${ent.project}`);
         }
         const similarHint = !mergedIntoExisting && similarBefore.length > 0 && supersededList.length === 0 ? `
 \u63D0\u793A\uFF1A\u68C0\u6D4B\u5230\u76F8\u4F3C\u65E2\u6709\u8282\u70B9 ${similarBefore.map((s) => `\u300C${s.entity.name}\u300D(${s.similarity})`).join("\u3001")}\uFF0C\u5982\u4E3A\u6F14\u8FDB\u66FF\u4EE3\u53EF\u4F20 supersedes \u6216\u8C03 memory_consolidate \u5408\u5E76\u3002` : "";
@@ -17325,6 +17575,15 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       }
       case "memory_consolidate": {
         const action = String(args.action ?? "inspect");
+        if (action === "weave") {
+          const weave = db.weaveGraph({
+            semanticThreshold: args.threshold !== void 0 ? Number(args.threshold) : 0.42
+          });
+          return jsonOk(
+            `\u56FE\u8C31\u81EA\u52A8\u7EC7\u7F51\u5B8C\u6210\uFF1A\u6536\u5BB9\u5B64\u5C9B\u8282\u70B9 ${weave.anchoredOrphans} \u4E2A\u3001\u7EC7\u5165\u8BED\u4E49\u8FB9 ${weave.peerEdgesCreated} \u6761\uFF08\u5269\u4F59\u5B64\u5C9B ${weave.remainingOrphans} \u4E2A\uFF09\u3002`,
+            { ok: true, weave }
+          );
+        }
         if (action === "merge") {
           const keep = String(args.keep ?? "").trim();
           const drop = String(args.drop ?? "").trim();
@@ -17335,7 +17594,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
             { ok: true, ...res }
           );
         }
-        const threshold = args.threshold !== void 0 ? Number(args.threshold) : 0.68;
+        const threshold = args.threshold !== void 0 ? Number(args.threshold) : 0.62;
         const pairs = db.findConsolidationCandidates(threshold);
         if (pairs.length === 0) {
           return jsonOk(`\u5168\u5E93\u626B\u63CF\u5B8C\u6210\uFF08\u9608\u503C ${threshold}\uFF09\uFF1A\u6682\u65E0\u53D1\u73B0\u660E\u663E\u91CD\u590D\u788E\u7247\u8282\u70B9\uFF0C\u56FE\u8C31\u5F88\u5E72\u51C0\u3002`, { pairs: [] });
@@ -17346,7 +17605,11 @@ ${text}`, { pairs });
       }
       // ── App-Only Handlers ──────────────────────────────────────────────────
       case "app_get_graph": {
-        const payload = db.getGraphPayload();
+        if (typeof args.entityId === "string" && args.entityId.trim()) {
+          const entity = db.getEntityById(args.entityId.trim());
+          return jsonOk("ok", { entity });
+        }
+        const payload = db.getGraphPayload({ lightweight: true });
         return jsonOk("ok", payload);
       }
       case "app_hybrid_search": {
@@ -17370,23 +17633,28 @@ ${text}`, { pairs });
           tags: Array.isArray(args.tags) ? args.tags.map(String) : void 0,
           observations: Array.isArray(args.observations) ? args.observations.map(String) : void 0
         });
-        return jsonOk("ok", { entity, graph: db.getGraphPayload() });
+        db.ensureProjectAnchor(entity.id);
+        return jsonOk("ok", { entity, graph: db.getGraphPayload({ lightweight: true }) });
       }
       case "app_delete_entity": {
         const ok = db.deleteEntity(String(args.id ?? ""));
-        return jsonOk("ok", { ok, graph: db.getGraphPayload() });
+        return jsonOk("ok", { ok, graph: db.getGraphPayload({ lightweight: true }) });
       }
       case "app_add_observation": {
+        const entityId = String(args.entityId ?? "");
         const observation = db.addObservation(
-          String(args.entityId ?? ""),
+          entityId,
           String(args.content ?? ""),
           args.category ? String(args.category) : "general"
         );
-        return jsonOk("ok", { observation, graph: db.getGraphPayload() });
+        const entity = db.getEntityById(entityId);
+        return jsonOk("ok", { observation, entity, graph: db.getGraphPayload({ lightweight: true }) });
       }
       case "app_delete_observation": {
-        const ok = db.deleteObservation(String(args.observationId ?? ""));
-        return jsonOk("ok", { ok, graph: db.getGraphPayload() });
+        const obsId = String(args.observationId ?? "");
+        const ok = db.deleteObservation(obsId);
+        const entity = typeof args.entityId === "string" && args.entityId ? db.getEntityById(args.entityId) : null;
+        return jsonOk("ok", { ok, entity, graph: db.getGraphPayload({ lightweight: true }) });
       }
       case "app_upsert_relation": {
         const relation = db.upsertRelation({
@@ -17396,23 +17664,23 @@ ${text}`, { pairs });
           weight: args.weight !== void 0 ? Number(args.weight) : 0.7,
           description: args.description ? String(args.description) : ""
         });
-        return jsonOk("ok", { relation, graph: db.getGraphPayload() });
+        return jsonOk("ok", { relation, graph: db.getGraphPayload({ lightweight: true }) });
       }
       case "app_delete_relation": {
         const ok = db.deleteRelation(String(args.relationId ?? ""));
-        return jsonOk("ok", { ok, graph: db.getGraphPayload() });
+        return jsonOk("ok", { ok, graph: db.getGraphPayload({ lightweight: true }) });
       }
       case "app_sync_antigravity": {
         const paths = Array.isArray(args.workspacePaths) ? args.workspacePaths.map(String) : [];
         const report = syncAntigravityAssets(db, paths);
-        return jsonOk("ok", { report, graph: db.getGraphPayload() });
+        return jsonOk("ok", { report, graph: db.getGraphPayload({ lightweight: true }) });
       }
       case "app_import_memory": {
         const result = db.importMemoryText(
           String(args.content ?? ""),
           args.defaultProject ? String(args.defaultProject) : "__global__"
         );
-        return jsonOk("ok", { result, graph: db.getGraphPayload() });
+        return jsonOk("ok", { result, graph: db.getGraphPayload({ lightweight: true }) });
       }
       case "app_export_data": {
         const format = String(args.format ?? "jsonl");
@@ -17462,23 +17730,42 @@ ${text}`, { pairs });
           showLabels3d: args.showLabels3d !== void 0 ? Boolean(args.showLabels3d) : void 0,
           plasticityMode: args.plasticityMode !== void 0 ? Boolean(args.plasticityMode) : void 0,
           layoutMode3d: args.layoutMode3d,
-          showEdgeLabels2d: args.showEdgeLabels2d !== void 0 ? Boolean(args.showEdgeLabels2d) : void 0
+          showEdgeLabels2d: args.showEdgeLabels2d !== void 0 ? Boolean(args.showEdgeLabels2d) : void 0,
+          viewLayer: args.viewLayer,
+          timeWindow: args.timeWindow
         });
         return jsonOk("ok", { prefs: saved });
       }
       case "app_consolidate": {
         const action = String(args.action ?? "inspect");
+        if (action === "weave") {
+          const weave = db.weaveGraph({
+            semanticThreshold: args.threshold !== void 0 ? Number(args.threshold) : 0.42
+          });
+          const pairs2 = db.findConsolidationCandidates(0.62);
+          return jsonOk("ok", { ok: true, weave, pairs: pairs2, graph: db.getGraphPayload({ lightweight: true }) });
+        }
+        if (action === "supersede") {
+          const newer = String(args.newer ?? "").trim();
+          const older = String(args.older ?? "").trim();
+          if (!newer || !older) return jsonOk("missing newer/older", { ok: false });
+          const sup = db.supersedeEntity(newer, older, "\u67E5\u91CD\u6574\u7406\uFF1A\u4FDD\u7559\u8F83\u65B0\u7248\u5E76\u5F52\u6863\u65E7\u7248");
+          const pairs2 = db.findConsolidationCandidates(
+            args.threshold !== void 0 ? Number(args.threshold) : 0.62
+          );
+          return jsonOk("ok", { ok: true, superseded: sup, pairs: pairs2, graph: db.getGraphPayload({ lightweight: true }) });
+        }
         if (action === "merge") {
           const keep = String(args.keep ?? "").trim();
           const drop = String(args.drop ?? "").trim();
           if (!keep || !drop) return jsonOk("missing keep/drop", { ok: false });
           const res = db.mergeEntities(keep, drop);
           const pairs2 = db.findConsolidationCandidates(
-            args.threshold !== void 0 ? Number(args.threshold) : 0.68
+            args.threshold !== void 0 ? Number(args.threshold) : 0.62
           );
-          return jsonOk("ok", { ok: true, merged: res, pairs: pairs2, graph: db.getGraphPayload() });
+          return jsonOk("ok", { ok: true, merged: res, pairs: pairs2, graph: db.getGraphPayload({ lightweight: true }) });
         }
-        const threshold = args.threshold !== void 0 ? Number(args.threshold) : 0.68;
+        const threshold = args.threshold !== void 0 ? Number(args.threshold) : 0.62;
         const pairs = db.findConsolidationCandidates(threshold);
         return jsonOk("ok", { pairs });
       }
@@ -17523,7 +17810,7 @@ async function ensureLocalRerankerRunning() {
     const ok = await fetch("http://127.0.0.1:8788/health", { signal: AbortSignal.timeout(300) }).then((r) => r.ok).catch(() => false);
     if (ok) return;
     const launcher = process.env.MEMORY_ATLAS_RERANKER_LAUNCHER || "";
-    if (process.platform === "win32" && launcher && fs4.existsSync(launcher)) {
+    if (process.platform === "win32" && fs4.existsSync(launcher)) {
       const child = spawn("wscript.exe", [launcher], {
         detached: true,
         stdio: "ignore",

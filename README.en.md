@@ -69,6 +69,12 @@ npm run deploy     # Deploys clean runtime files to ~/.gemini/config/plugins/mem
 
 ## Changelog
 
+### v1.2.0 (2026-12-30)
+- **Minimalist Editorial Graph & Focus Layering**: Redesigned 3D & 2D views with a calm matte palette, balanced 3D Fibonacci constellation layout, subtle orbital guides, and soft cluster washes. The default **Focus** layer surfaces per-project hubs and top salient memories (preventing dense hairballs), with **double-click project drill-down**, a clean filter popover, and a centered frosted bottom dock.
+- **Unbiased 512-d Vectors & FTS5 Fixes**: Fixed sign-bit parity bias in local embeddings (upgraded to 512-d unbiased vectors with automatic re-indexing), corrected FTS5 `bm25()` 4-column weight alignment, and restored true 1-hop spreading activation.
+- **Graph Weaving & Evolution Deduplication**: Added one-click graph weaving (anchors orphan nodes and links high-confidence semantic peers), added **Keep Newer · Archive Older (`SUPERSEDES`)** in the consolidation modal, demoted noisy auto-pins, and fixed `brain/` artifact project routing.
+- **Skeleton Lazy-Loading & Lighter Hooks**: Streams lightweight graph skeletons over RPC and lazily hydrates full observations in the inspector drawer; narrowed `PostToolUse` matchers and ensured clean XML tag closure under line budgets.
+
 ### v1.1.0 (2026-12-29)
 - **Auto Handover Sync (`PostToolUse`)**: Added a `PostToolUse` hook that incrementally refreshes, deduplicates, and archives stale nodes whenever `*_精简交接摘要.md` handover docs are written.
 - **Turn-End Guard (`Stop`)**: Added a cooldown-protected `Stop` hook to prompt high-signal persistence and `SUPERSEDES` chains at key decisions.

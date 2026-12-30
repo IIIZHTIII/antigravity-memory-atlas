@@ -16,7 +16,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "*",
+        "matcher": "write_file|edit_file|call_mcp_tool",
         "hooks": [
           {
             "type": "command",

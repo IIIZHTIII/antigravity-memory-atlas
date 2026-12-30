@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowLeft,
   ArrowRight,
+  Crosshair,
   Edit3,
   ExternalLink,
   Link2,
@@ -17,6 +18,7 @@ import {
 import {
   ENTITY_TYPE_META,
   RELATION_TYPES,
+  canonicalRootProject,
   type EntityStatus,
   type EntityType,
   type MemoryEntity,
@@ -32,6 +34,8 @@ interface InspectorDrawerProps {
   caps: HostCaps;
   canBack: boolean;
   canForward: boolean;
+  activeProjectFilter?: string;
+  onFocusProject?: (project: string) => void;
   onBack: () => void;
   onForward: () => void;
   onClose: () => void;
@@ -54,6 +58,8 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
   caps,
   canBack,
   canForward,
+  activeProjectFilter = 'all',
+  onFocusProject,
   onBack,
   onForward,
   onClose,
@@ -285,9 +291,24 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
           <span>· {entity.status}</span>
         </div>
 
-        {/* Antigravity Native Collaboration Bar */}
-        {(caps.updateModelContext || caps.message || entity.sourcePath) && (
+        {/* Antigravity Native Collaboration & Project Focus Bar */}
+        {(caps.updateModelContext || caps.message || entity.sourcePath || onFocusProject) && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+            {onFocusProject && (
+              <button
+                className="ma-btn"
+                style={{ fontSize: 11, height: 27 }}
+                onClick={() => onFocusProject(entity.project)}
+                title={
+                  activeProjectFilter === canonicalRootProject(entity.project)
+                    ? '返回全局星图'
+                    : '聚焦展开该项目下的全部核心节点'
+                }
+              >
+                <Crosshair size={12} />
+                {activeProjectFilter === canonicalRootProject(entity.project) ? '返回全局' : '聚焦项目'}
+              </button>
+            )}
             {caps.updateModelContext && (
               <button
                 className="ma-btn ma-btn-primary"
@@ -305,7 +326,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
                 onClick={() => onDiscussEntity(entity)}
               >
                 <MessageSquarePlus size={12} />
-                让 AI 展开讨论
+                讨论
               </button>
             )}
             {entity.sourcePath && caps.connected && (
@@ -426,7 +447,7 @@ export const InspectorDrawer: React.FC<InspectorDrawerProps> = ({
         {/* Observations CRUD */}
         <div>
           <div className="ma-section-title">
-            <span>结构化观察记录 ({entity.observations.length})</span>
+            <span>结构化观察记录 ({entity.observations.length || entity.observationCount || 0})</span>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {entity.observations.map((o) => (

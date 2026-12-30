@@ -113,18 +113,34 @@ function saveHookState(statePath: string, state: Record<string, ConvHookState>):
     if (keys.length > 80) {
       for (const k of keys.slice(0, keys.length - 80)) delete state[k];
     }
-    fs.writeFileSync(statePath, JSON.stringify(state), 'utf-8');
+    const tmp = `${statePath}.tmp.${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(state), 'utf-8');
+    fs.renameSync(tmp, statePath);
   } catch {
     // ignore
   }
 }
 
-function detectProjectHint(workspacePaths: string[] = [], cwd = ''): string | undefined {
+function detectProjectHint(workspacePaths: string[] = [], cwd = '', knownProjects: string[] = []): string | undefined {
   const first = (workspacePaths && workspacePaths[0]) || cwd || '';
   if (!first) return undefined;
   const base = path.basename(path.normalize(first)).trim();
   if (!base || /^[A-Za-z]:?$/.test(base)) return undefined;
-  return base;
+  const exact = knownProjects.find((p) => p.toLowerCase() === base.toLowerCase());
+  return exact || base;
+}
+
+function buildBudgetedXmlBlock(openTag: string, header: string, lines: string[], closeTag: string, maxChars: number): string {
+  const kept: string[] = [];
+  let len = openTag.length + header.length + closeTag.length + 4;
+  for (const ln of lines) {
+    if (len + ln.length + 1 > maxChars && kept.length > 0) break;
+    const room = Math.max(40, maxChars - len - 1);
+    const trimmed = ln.length > room ? ln.slice(0, room - 1) + '…' : ln;
+    kept.push(trimmed);
+    len += trimmed.length + 1;
+  }
+  return `${openTag}\n${header}\n${kept.join('\n')}\n${closeTag}`;
 }
 
 function isTrivialQuery(query: string): boolean {
@@ -436,11 +452,13 @@ async function main(): Promise<void> {
   const cfg = loadGateConfig(dataDir);
   const db = new MemoryDatabase(dataDir);
   seedIfEmpty(db, input.workspacePaths ?? []);
-  const projectHint = detectProjectHint(input.workspacePaths, input.cwd);
+  const allActiveForHint = db.getAllEntities().filter((e) => e.status !== 'archived');
+  const knownProjects = Array.from(new Set(allActiveForHint.map((e) => e.project).filter((p) => p && p !== '__global__')));
+  const projectHint = detectProjectHint(input.workspacePaths, input.cwd, knownProjects);
 
   if (event === 'SessionStart') {
-    const all = db.getAllEntities().filter((e) => {
-      if (e.status === 'archived') return false;
+    const all = allActiveForHint.filter((e) => {
+      if (e.entityType === 'project') return false;
       if (cfg.skipRuleNodes && e.entityType === 'rule') return false;
       return true;
     });
@@ -455,7 +473,10 @@ async function main(): Promise<void> {
         const pa = projectHint && a.project === projectHint ? 1 : 0;
         const pb = projectHint && b.project === projectHint ? 1 : 0;
         if (pa !== pb) return pb - pa;
-        return b.importance - a.importance;
+        const pinDiff = (b.status === 'pinned' ? 1 : 0) - (a.status === 'pinned' ? 1 : 0);
+        if (pinDiff !== 0) return pinDiff;
+        if (b.importance !== a.importance) return b.importance - a.importance;
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
       })
       .slice(0, 5);
 
@@ -466,10 +487,16 @@ async function main(): Promise<void> {
     }
 
     const lines = relevant.map((e) => {
-      const obs = e.observations[0]?.content ? ` — ${e.observations[0].content.slice(0, 88)}` : '';
-      return `- [${e.entityType}] ${e.name}: ${(e.summary || '').slice(0, 88)}${obs}`;
+      const obs = e.observations[0]?.content ? ` — ${e.observations[0].content.slice(0, 72)}` : '';
+      return `- [${e.entityType}] ${e.name}: ${(e.summary || '').slice(0, 72)}${obs}`;
     });
-    const msg = `<MEMORY_ATLAS_CONTEXT project="${projectHint || 'global'}">\n以下为当前环境高度相关的核心长期记忆（已自动排除常驻规则，可用 memory_recall 深入检索或 open_memory_atlas 查看星图）：\n${lines.join('\n')}\n</MEMORY_ATLAS_CONTEXT>`;
+    const msg = buildBudgetedXmlBlock(
+      `<MEMORY_ATLAS_CONTEXT project="${projectHint || 'global'}">`,
+      '以下为当前环境高度相关的核心长期记忆（已自动排除常驻规则，可用 memory_recall 深入检索或 open_memory_atlas 查看星图）：',
+      lines,
+      '</MEMORY_ATLAS_CONTEXT>',
+      900
+    );
 
     db.close();
     process.stdout.write(
@@ -477,7 +504,7 @@ async function main(): Promise<void> {
         injectSteps: [
           {
             systemMessage: {
-              systemMessage: msg.slice(0, 900),
+              systemMessage: msg,
             },
           },
         ],
@@ -570,7 +597,13 @@ async function main(): Promise<void> {
       return `- [${e.entityType}|${e.project}] ${e.name}: ${body}${rel}`;
     });
 
-    const msg = `<MEMORY_ATLAS_RECALL gate="${gated.usedEngine}">\n自动唤起 ${gated.hits.length} 条高相关长期记忆：\n${lines.join('\n')}\n</MEMORY_ATLAS_RECALL>`;
+    const msg = buildBudgetedXmlBlock(
+      `<MEMORY_ATLAS_RECALL gate="${gated.usedEngine}">`,
+      `自动唤起 ${gated.hits.length} 条高相关长期记忆：`,
+      lines,
+      '</MEMORY_ATLAS_RECALL>',
+      960
+    );
 
     db.close();
     process.stdout.write(
@@ -578,7 +611,7 @@ async function main(): Promise<void> {
         injectSteps: [
           {
             systemMessage: {
-              systemMessage: msg.slice(0, 950),
+              systemMessage: msg,
             },
           },
         ],

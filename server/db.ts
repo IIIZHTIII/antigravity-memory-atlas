@@ -28,14 +28,14 @@ const VALID_ENTITY_TYPES = new Set<string>([
   'person',
 ]);
 
-const VECTOR_DIM = 256;
+const VECTOR_DIM = 512;
 
 const STOPWORDS = new Set<string>([
   // Common Chinese conversational / meta fillers that cause false FTS collisions
   '什么', '怎么', '怎样', '如何', '一下', '这个', '那个', '这些', '那些', '这里', '那里',
   '部分', '这部分', '还有', '然后', '以及', '或者', '但是', '不过', '因为', '所以', '如果',
-  '可以', '能够', '需要', '应该', '现在', '已经', '刚刚', '顺手', '直接', '一下', '一些',
-  '仔细', '检查', '看看', '帮我', '帮忙', '一下', '方向', '问题', '情况', '东西', '内容',
+  '可以', '能够', '需要', '应该', '现在', '已经', '刚刚', '顺手', '直接', '一些',
+  '仔细', '检查', '看看', '帮我', '帮忙', '方向', '问题', '情况', '东西', '内容',
   '优化', '改进', '升级', '调整', '处理', '实现', '使用', '通过', '进行', '相关', '关于',
   '是否', '有没有', '是不是', '能不能', '要不要', '我们', '你们', '他们', '自己', '目前',
   '非常', '比较', '还是', '就是', '不是', '没有', '一个', '一种', '主要', '具体', '里面',
@@ -94,7 +94,7 @@ export function tokenizeText(text: string): string[] {
           const bi = run.slice(i, i + 2);
           if (!STOPWORDS.has(bi)) tokens.push(bi);
         }
-        if (i + 2 < run.length && run.length <= 12) {
+        if (i + 2 < run.length && run.length <= 64) {
           const tri = run.slice(i, i + 3);
           if (!STOPWORDS.has(tri)) tokens.push(tri);
         }
@@ -119,8 +119,9 @@ function fnv1a(str: string): number {
 }
 
 /**
- * Compute a deterministic 256-dim L2-normalized semantic projection vector
- * using signed feature hashing over CJK n-grams & weighted word tokens.
+ * Compute a deterministic 512-dim L2-normalized semantic projection vector
+ * using unbiased signed feature hashing (independent high bit for sign so
+ * bucket index parity never correlates with sign).
  */
 export function computeEmbedding(parts: { text: string; weight: number }[]): Float32Array {
   const vec = new Float32Array(VECTOR_DIM);
@@ -132,10 +133,10 @@ export function computeEmbedding(parts: { text: string; weight: number }[]): Flo
       const specificity = tok.length >= 2 ? 1.5 : 0.6;
       const h1 = fnv1a(tok);
       const h2 = fnv1a(tok + '#2');
-      const idx1 = h1 % VECTOR_DIM;
-      const sign1 = (h1 & 1) === 0 ? 1 : -1;
-      const idx2 = h2 % VECTOR_DIM;
-      const sign2 = (h2 & 1) === 0 ? 1 : -1;
+      const idx1 = h1 & (VECTOR_DIM - 1);
+      const sign1 = ((h1 >>> 16) & 1) === 0 ? 1 : -1;
+      const idx2 = h2 & (VECTOR_DIM - 1);
+      const sign2 = ((h2 >>> 16) & 1) === 0 ? 1 : -1;
       vec[idx1] += sign1 * part.weight * specificity;
       vec[idx2] += sign2 * part.weight * specificity * 0.5;
     }
@@ -147,6 +148,18 @@ export function computeEmbedding(parts: { text: string; weight: number }[]): Flo
     for (let i = 0; i < VECTOR_DIM; i++) vec[i] /= norm;
   }
   return vec;
+}
+
+function tokenOverlapStats(textA: string, textB: string): { shared: number; jaccard: number } {
+  const setA = new Set(tokenizeText(textA).filter((t) => t.length >= 2));
+  const setB = new Set(tokenizeText(textB).filter((t) => t.length >= 2));
+  if (setA.size === 0 || setB.size === 0) return { shared: 0, jaccard: 0 };
+  let shared = 0;
+  for (const t of setA) {
+    if (setB.has(t)) shared++;
+  }
+  const union = setA.size + setB.size - shared;
+  return { shared, jaccard: union > 0 ? shared / union : 0 };
 }
 
 function cosineSimilarity(a: Float32Array, b: Float32Array): number {
@@ -275,6 +288,16 @@ export class MemoryDatabase {
         value TEXT NOT NULL
       );
     `);
+
+    // Auto-migrate stale 256-dim orthant-biased vectors to unbiased 512-dim vectors
+    const VEC_SCHEMA = '512_unbiased_v2';
+    if (this.getMeta('vec_schema') !== VEC_SCHEMA) {
+      const cntRow = this.db.prepare('SELECT COUNT(*) AS c FROM entities').get() as { c: number } | undefined;
+      if (cntRow && Number(cntRow.c) > 0) {
+        this.reindexAll();
+      }
+      this.setMeta('vec_schema', VEC_SCHEMA);
+    }
   }
 
   public getMeta(key: string): string | null {
@@ -687,6 +710,7 @@ export class MemoryDatabase {
     const all = new Map(this.getAllEntities().map((e) => [e.id, e]));
     const hits: { entity: MemoryEntity; similarity: number }[] = [];
 
+    const queryText = `${name} ${summary}`;
     for (const r of vecRows) {
       if (opts?.excludeId && r.entity_id === opts.excludeId) continue;
       const ent = all.get(r.entity_id);
@@ -698,7 +722,11 @@ export class MemoryDatabase {
       const arr = new Float32Array(bytes.buffer, bytes.byteOffset, VECTOR_DIM);
       const sim = cosineSimilarity(qVec, arr);
       if (sim >= threshold) {
-        hits.push({ entity: ent, similarity: Number(sim.toFixed(4)) });
+        // Guard against long-node hubness: require meaningful lexical overlap alongside vector similarity
+        const ov = tokenOverlapStats(queryText, `${ent.name} ${ent.summary}`);
+        if (ov.shared >= 2 || ov.jaccard >= 0.22 || sim >= 0.84) {
+          hits.push({ entity: ent, similarity: Number(sim.toFixed(4)) });
+        }
       }
     }
     hits.sort((a, b) => b.similarity - a.similarity);
@@ -798,11 +826,208 @@ export class MemoryDatabase {
   }
 
   /**
-   * Scan active graph for potential duplicate/overlapping entity pairs.
+   * Ensure a non-project entity is anchored to its canonical project hub via PART_OF,
+   * preventing isolated orphans in the graph.
    */
-  public findConsolidationCandidates(threshold = 0.68): {
-    entityA: { id: string; name: string; entityType: string; project: string };
-    entityB: { id: string; name: string; entityType: string; project: string };
+  public ensureProjectAnchor(entityId: string): boolean {
+    const ent = this.getEntityById(entityId);
+    if (!ent || ent.status === 'archived' || ent.entityType === 'project') return false;
+    const proj = (ent.project || '').trim();
+    if (!proj || proj === '__global__') return false;
+
+    const rootProj = proj.includes('/') ? proj.split('/')[0].trim() : proj;
+    let hub = this.getEntityByName(proj) ?? (rootProj !== proj ? this.getEntityByName(rootProj) : null);
+    if (!hub || hub.entityType !== 'project') {
+      hub = this.upsertEntity({
+        name: rootProj,
+        entityType: 'project',
+        project: rootProj,
+        summary: `${rootProj} 项目知识枢纽与核心沉淀`,
+        importance: 5,
+        status: 'pinned',
+        source: 'sync',
+        tags: [rootProj.toLowerCase()],
+      });
+    }
+    if (hub.id === ent.id) return false;
+
+    const exists = this.db
+      .prepare('SELECT 1 FROM relations WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?) LIMIT 1')
+      .get(ent.id, hub.id, hub.id, ent.id);
+    if (exists) return false;
+
+    this.upsertRelation({
+      from: ent.id,
+      to: hub.id,
+      relationType: 'PART_OF',
+      weight: 0.78,
+      description: '自动归属项目枢纽',
+    });
+    return true;
+  }
+
+  /**
+   * Graph Health & Weaving Engine:
+   * 1. Anchor all isolated non-project active nodes to their canonical project hub.
+   * 2. Weave high-confidence peer-to-peer semantic edges (within same project) using
+   *    unbiased 512-dim cosine similarity + lexical token overlap so star leaves become
+   *    cohesive topical sub-clusters without hairball bloat.
+   */
+  public weaveGraph(opts?: {
+    semanticThreshold?: number;
+    maxPeerEdgesPerNode?: number;
+    maxTotalNewEdges?: number;
+  }): { anchoredOrphans: number; peerEdgesCreated: number; remainingOrphans: number } {
+    const semThreshold = opts?.semanticThreshold ?? 0.42;
+    const maxPeerPerNode = opts?.maxPeerEdgesPerNode ?? 3;
+    const maxTotalNew = opts?.maxTotalNewEdges ?? 180;
+
+    let anchoredOrphans = 0;
+    const allBefore = this.getAllEntities().filter((e) => e.status !== 'archived');
+    const relsBefore = this.getAllRelations();
+    const degMap = new Map<string, number>();
+    const existingPairs = new Set<string>();
+    const peerEdgeCount = new Map<string, number>();
+
+    const activeIds = new Set(allBefore.map((e) => e.id));
+    const entById = new Map(allBefore.map((e) => [e.id, e]));
+
+    for (const r of relsBefore) {
+      if (!activeIds.has(r.fromId) || !activeIds.has(r.toId)) continue;
+      degMap.set(r.fromId, (degMap.get(r.fromId) ?? 0) + 1);
+      degMap.set(r.toId, (degMap.get(r.toId) ?? 0) + 1);
+      const pairKey = r.fromId < r.toId ? `${r.fromId}::${r.toId}` : `${r.toId}::${r.fromId}`;
+      existingPairs.add(pairKey);
+      const fe = entById.get(r.fromId);
+      const te = entById.get(r.toId);
+      if (fe && te && fe.entityType !== 'project' && te.entityType !== 'project' && r.relationType !== 'DOCUMENTS') {
+        peerEdgeCount.set(r.fromId, (peerEdgeCount.get(r.fromId) ?? 0) + 1);
+        peerEdgeCount.set(r.toId, (peerEdgeCount.get(r.toId) ?? 0) + 1);
+      }
+    }
+
+    // Step 1: Anchor orphan nodes (deg === 0)
+    for (const e of allBefore) {
+      if (e.entityType === 'project') continue;
+      if ((degMap.get(e.id) ?? 0) === 0) {
+        if (this.ensureProjectAnchor(e.id)) {
+          anchoredOrphans++;
+          degMap.set(e.id, 1);
+        }
+      }
+    }
+
+    // Step 2: Weave high-confidence peer-to-peer semantic edges within same project (skip rule/project)
+    const vecRows = this.db.prepare('SELECT entity_id, vector_blob FROM entity_vectors').all() as {
+      entity_id: string;
+      vector_blob: Uint8Array;
+    }[];
+    const vecMap = new Map<string, Float32Array>();
+    for (const r of vecRows) {
+      if (r.vector_blob && r.vector_blob.byteLength === VECTOR_DIM * 4) {
+        vecMap.set(r.entity_id, new Float32Array(r.vector_blob.buffer, r.vector_blob.byteOffset, VECTOR_DIM));
+      }
+    }
+
+    const candidates: { a: MemoryEntity; b: MemoryEntity; sim: number; relType: string }[] = [];
+    const peers = this.getAllEntities().filter(
+      (e) => e.status !== 'archived' && e.entityType !== 'project' && e.entityType !== 'rule'
+    );
+    const byProject = new Map<string, MemoryEntity[]>();
+    for (const e of peers) {
+      const rootProj = e.project.includes('/') ? e.project.split('/')[0] : e.project;
+      const list = byProject.get(rootProj) ?? [];
+      list.push(e);
+      byProject.set(rootProj, list);
+    }
+
+    for (const group of byProject.values()) {
+      for (let i = 0; i < group.length; i++) {
+        const a = group[i];
+        const va = vecMap.get(a.id);
+        if (!va) continue;
+        const textA = `${a.name} ${a.summary} ${a.tags.join(' ')}`;
+        for (let j = i + 1; j < group.length; j++) {
+          const b = group[j];
+          const pairKey = a.id < b.id ? `${a.id}::${b.id}` : `${b.id}::${a.id}`;
+          if (existingPairs.has(pairKey)) continue;
+          const vb = vecMap.get(b.id);
+          if (!vb) continue;
+          const sim = cosineSimilarity(va, vb);
+          if (sim < semThreshold) continue;
+          const textB = `${b.name} ${b.summary} ${b.tags.join(' ')}`;
+          const ov = tokenOverlapStats(textA, textB);
+          if (ov.shared < 2 && ov.jaccard < 0.16) continue;
+
+          let relType = 'RELATES_TO';
+          if (a.entityType === 'decision' && b.entityType === 'pitfall') relType = 'SOLVES';
+          else if (b.entityType === 'decision' && a.entityType === 'pitfall') relType = 'SOLVES';
+          else if (a.entityType === 'paper' && b.entityType === 'paper') relType = 'EXTENDS';
+          else if (a.entityType === 'decision' && b.entityType === 'tool') relType = 'USES';
+
+          candidates.push({ a, b, sim, relType });
+        }
+      }
+    }
+
+    candidates.sort((x, y) => y.sim - x.sim);
+    let peerEdgesCreated = 0;
+    for (const c of candidates) {
+      if (peerEdgesCreated >= maxTotalNew) break;
+      const ca = peerEdgeCount.get(c.a.id) ?? 0;
+      const cb = peerEdgeCount.get(c.b.id) ?? 0;
+      if (ca >= maxPeerPerNode || cb >= maxPeerPerNode) continue;
+      const pairKey = c.a.id < c.b.id ? `${c.a.id}::${c.b.id}` : `${c.b.id}::${c.a.id}`;
+      if (existingPairs.has(pairKey)) continue;
+      try {
+        const fromId = c.relType === 'SOLVES' && c.b.entityType === 'decision' ? c.b.id : c.a.id;
+        const toId = fromId === c.a.id ? c.b.id : c.a.id;
+        this.upsertRelation({
+          from: fromId,
+          to: toId,
+          relationType: c.relType,
+          weight: Number(Math.min(0.88, Math.max(0.55, c.sim)).toFixed(2)),
+          description: `语义自动织网 (sim=${c.sim.toFixed(2)})`,
+        });
+        existingPairs.add(pairKey);
+        peerEdgeCount.set(c.a.id, ca + 1);
+        peerEdgeCount.set(c.b.id, cb + 1);
+        peerEdgesCreated++;
+      } catch {
+        // ignore
+      }
+    }
+
+    // Recompute remaining orphans
+    const finalActive = this.getAllEntities().filter((e) => e.status !== 'archived');
+    const finalActiveIds = new Set(finalActive.map((e) => e.id));
+    const finalDeg = new Map<string, number>();
+    for (const r of this.getAllRelations()) {
+      if (finalActiveIds.has(r.fromId) && finalActiveIds.has(r.toId)) {
+        finalDeg.set(r.fromId, (finalDeg.get(r.fromId) ?? 0) + 1);
+        finalDeg.set(r.toId, (finalDeg.get(r.toId) ?? 0) + 1);
+      }
+    }
+    const remainingOrphans = finalActive.filter((e) => e.entityType !== 'project' && (finalDeg.get(e.id) ?? 0) === 0).length;
+
+    if (anchoredOrphans > 0 || peerEdgesCreated > 0) {
+      this.logActivity(
+        'weave',
+        null,
+        'Graph Weave',
+        `收容孤岛 ${anchoredOrphans} 个 · 织入语义边 ${peerEdgesCreated} 条`
+      );
+    }
+
+    return { anchoredOrphans, peerEdgesCreated, remainingOrphans };
+  }
+
+  /**
+   * Scan active graph for potential duplicate/overlapping entity pairs (same-type & high-confidence cross-type).
+   */
+  public findConsolidationCandidates(threshold = 0.62): {
+    entityA: { id: string; name: string; entityType: string; project: string; updatedAt: string };
+    entityB: { id: string; name: string; entityType: string; project: string; updatedAt: string };
     similarity: number;
   }[] {
     const entities = this.getAllEntities().filter((e) => e.status !== 'archived' && e.entityType !== 'project');
@@ -818,8 +1043,8 @@ export class MemoryDatabase {
     }
 
     const pairs: {
-      entityA: { id: string; name: string; entityType: string; project: string };
-      entityB: { id: string; name: string; entityType: string; project: string };
+      entityA: { id: string; name: string; entityType: string; project: string; updatedAt: string };
+      entityB: { id: string; name: string; entityType: string; project: string; updatedAt: string };
       similarity: number;
     }[] = [];
 
@@ -829,21 +1054,23 @@ export class MemoryDatabase {
       if (!va) continue;
       for (let j = i + 1; j < entities.length; j++) {
         const b = entities[j];
-        if (a.entityType !== b.entityType) continue;
+        const sameType = a.entityType === b.entityType;
+        const needed = sameType ? threshold : Math.min(0.82, threshold + 0.08);
         const vb = vecMap.get(b.id);
         if (!vb) continue;
         const sim = cosineSimilarity(va, vb);
-        if (sim >= threshold) {
-          pairs.push({
-            entityA: { id: a.id, name: a.name, entityType: a.entityType, project: a.project },
-            entityB: { id: b.id, name: b.name, entityType: b.entityType, project: b.project },
-            similarity: Number(sim.toFixed(4)),
-          });
-        }
+        if (sim < needed) continue;
+        const ov = tokenOverlapStats(`${a.name} ${a.summary}`, `${b.name} ${b.summary}`);
+        if (ov.shared < 2 && ov.jaccard < 0.22 && sim < 0.85) continue;
+        pairs.push({
+          entityA: { id: a.id, name: a.name, entityType: a.entityType, project: a.project, updatedAt: a.updatedAt },
+          entityB: { id: b.id, name: b.name, entityType: b.entityType, project: b.project, updatedAt: b.updatedAt },
+          similarity: Number(sim.toFixed(4)),
+        });
       }
     }
     pairs.sort((x, y) => y.similarity - x.similarity);
-    return pairs.slice(0, 12);
+    return pairs.slice(0, 15);
   }
 
   public getAllEntities(): MemoryEntity[] {
@@ -902,10 +1129,21 @@ export class MemoryDatabase {
     initialFocus?: string;
     initialView?: '3d' | '2d' | 'analytics';
     initialQuery?: string;
+    lightweight?: boolean;
   }): GraphPayload {
-    const entities = this.getAllEntities();
+    const fullEntities = this.getAllEntities();
     const relations = this.getAllRelations();
-    const stats = this.computeStats(entities, relations);
+    const stats = this.computeStats(fullEntities, relations);
+    const entities = options?.lightweight
+      ? fullEntities.map((e) => ({
+          ...e,
+          observationCount: e.observations.length,
+          observations: [],
+        }))
+      : fullEntities.map((e) => ({
+          ...e,
+          observationCount: e.observations.length,
+        }));
     return {
       entities,
       relations,
@@ -1010,7 +1248,7 @@ export class MemoryDatabase {
       try {
         const rows = this.db
           .prepare(
-            `SELECT entity_id, bm25(memory_fts, 3.0, 1.0, 2.0) AS rank
+            `SELECT entity_id, bm25(memory_fts, 0.0, 3.0, 1.0, 2.0) AS rank
              FROM memory_fts
              WHERE memory_fts MATCH ?
              ORDER BY rank ASC
@@ -1105,6 +1343,40 @@ export class MemoryDatabase {
         semanticScore: Number(sem.toFixed(4)),
         matchedObservations: matchedObs,
       });
+    }
+
+    // True 1-hop graph spreading activation from top direct hits
+    scored.sort((a, b) => b.score - a.score);
+    const scoreById = new Map(scored.map((s) => [s.entity.id, s]));
+    const seeds = scored.slice(0, 8);
+    for (const seed of seeds) {
+      if (seed.score < 0.28) continue;
+      for (const r of allRelations) {
+        if (r.relationType === 'PART_OF' && seed.entity.entityType === 'project') continue;
+        const nbId = r.fromId === seed.entity.id ? r.toId : r.toId === seed.entity.id ? r.fromId : null;
+        if (!nbId) continue;
+        const nbEnt = entityMap.get(nbId);
+        if (!nbEnt || nbEnt.entityType === 'project' || nbEnt.entityType === 'rule') continue;
+        if (!includeArchived && nbEnt.status === 'archived') continue;
+        if (opts?.project && opts.project !== 'all' && nbEnt.project !== opts.project && nbEnt.project !== '__global__') {
+          continue;
+        }
+        const boost = Math.min(0.18, seed.score * (r.weight || 0.65) * 0.16);
+        const existing = scoreById.get(nbId);
+        if (existing) {
+          existing.score = Number((existing.score + boost).toFixed(4));
+        } else if (boost >= 0.12) {
+          const item = {
+            entity: nbEnt,
+            score: Number(boost.toFixed(4)),
+            ftsScore: 0,
+            semanticScore: Number((vecScores.get(nbId) ?? 0).toFixed(4)),
+            matchedObservations: [],
+          };
+          scoreById.set(nbId, item);
+          scored.push(item);
+        }
+      }
     }
 
     scored.sort((a, b) => b.score - a.score);
