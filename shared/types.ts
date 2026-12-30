@@ -89,6 +89,8 @@ export interface SearchHit {
   ftsScore: number;
   semanticScore: number;
   matchedObservations: string[];
+  viaGraph?: boolean;
+  viaGraphFrom?: string;
   neighbors: {
     entityId: string;
     entityName: string;

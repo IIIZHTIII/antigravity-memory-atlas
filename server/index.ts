@@ -13,9 +13,11 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { MemoryDatabase, normalizeEntityType } from './db.js';
 import {
+  fetchEmbeddings,
   loadGateConfig,
   saveGateConfig,
   suggestRelationsWithGate,
+  syncEntityNeuralEmbeddings,
   testGateConnection,
   toPublicGateConfig,
 } from './gate.js';
@@ -677,6 +679,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           relsCreated.push(`${ent.name} —[PART_OF]→ ${ent.project}`);
         }
 
+        // Best-effort neural vector sync for the newly written/updated entity (no-op if local ONNX offline)
+        const writeGateCfg = loadGateConfig(dataDir);
+        await syncEntityNeuralEmbeddings(db, writeGateCfg, { entityIds: [ent.id], timeoutMs: 1500 }).catch(() => {});
+
         const similarHint =
           !mergedIntoExisting && similarBefore.length > 0 && supersededList.length === 0
             ? `\n提示：检测到相似既有节点 ${similarBefore.map((s) => `「${s.entity.name}」(${s.similarity})`).join('、')}，如为演进替代可传 supersedes 或调 memory_consolidate 合并。`
@@ -690,11 +696,15 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
       case 'memory_recall': {
         const query = String(args.query ?? '');
+        const recallCfg = loadGateConfig(dataDir);
+        const embedRes = await fetchEmbeddings(recallCfg, [query.slice(0, 260)], Math.min(800, recallCfg.timeoutMs));
         const hits = db.hybridSearch(query, {
           limit: args.limit !== undefined ? Number(args.limit) : 6,
           project: args.project ? String(args.project) : undefined,
           includeArchived: Boolean(args.includeArchived),
           recordAccess: true,
+          queryNeuralVec: embedRes?.vectors[0] ?? null,
+          neuralModel: embedRes?.model ?? null,
         });
 
         if (hits.length === 0) {
@@ -774,9 +784,14 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       case 'memory_sync_workspace': {
         const paths = Array.isArray(args.workspacePaths) ? args.workspacePaths.map(String) : [];
         const rep = syncAntigravityAssets(db, paths);
+        const syncCfg = loadGateConfig(dataDir);
+        const embRep = await syncEntityNeuralEmbeddings(db, syncCfg, { maxBatch: 128, timeoutMs: 4000 }).catch(
+          () => ({ embedded: 0, model: null })
+        );
+        const embNote = embRep.embedded > 0 ? `，补齐语义向量 ${embRep.embedded} 条` : '';
         return jsonOk(
-          `同步完成：插件 ${rep.pluginsSynced} 个，全局规则 ${rep.rulesSynced} 条，文档/摘要 ${rep.artifactsSynced} 份，更新关联 ${rep.relationsCreated} 条。`,
-          { report: rep }
+          `同步完成：插件 ${rep.pluginsSynced} 个，全局规则 ${rep.rulesSynced} 条，文档/摘要 ${rep.artifactsSynced} 份，更新关联 ${rep.relationsCreated} 条${embNote}。`,
+          { report: rep, neuralEmbedded: embRep.embedded, neuralModel: embRep.model }
         );
       }
 
@@ -842,10 +857,15 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       }
 
       case 'app_hybrid_search': {
-        const hits = db.hybridSearch(String(args.query ?? ''), {
+        const q = String(args.query ?? '');
+        const appCfg = loadGateConfig(dataDir);
+        const embRes = await fetchEmbeddings(appCfg, [q.slice(0, 260)], Math.min(800, appCfg.timeoutMs));
+        const hits = db.hybridSearch(q, {
           limit: args.limit !== undefined ? Number(args.limit) : 15,
           includeArchived: true,
           recordAccess: false,
+          queryNeuralVec: embRes?.vectors[0] ?? null,
+          neuralModel: embRes?.model ?? null,
         });
         return jsonOk('ok', { hits });
       }

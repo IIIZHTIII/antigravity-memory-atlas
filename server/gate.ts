@@ -42,6 +42,108 @@ export function isLocalEndpoint(urlStr: string): boolean {
   }
 }
 
+export function resolveEmbedEndpoint(cfg: GateConfig): string | null {
+  const envUrl = process.env.MEMORY_ATLAS_EMBED_URL?.trim();
+  if (envUrl) return envUrl;
+  if (cfg.baseUrl && isLocalEndpoint(cfg.baseUrl)) {
+    try {
+      const u = new URL(cfg.baseUrl);
+      u.pathname = '/v1/embeddings';
+      u.search = '';
+      return u.toString();
+    } catch {
+      return null;
+    }
+  }
+  return 'http://127.0.0.1:8788/v1/embeddings';
+}
+
+export async function fetchEmbeddings(
+  cfg: GateConfig,
+  texts: string[],
+  timeoutMs?: number
+): Promise<{ model: string; vectors: Float32Array[] } | null> {
+  if (texts.length === 0) return null;
+  const endpoint = resolveEmbedEndpoint(cfg);
+  if (!endpoint) return null;
+  try {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(timeoutMs ?? Math.min(2500, Math.max(400, cfg.timeoutMs))),
+      body: JSON.stringify({ input: texts }),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      model?: string;
+      data?: { index: number; embedding: number[] }[];
+    };
+    if (!Array.isArray(data.data) || data.data.length !== texts.length) return null;
+    const sorted = [...data.data].sort((a, b) => a.index - b.index);
+    const vectors = sorted.map((d) => new Float32Array(d.embedding));
+    return {
+      model: String(data.model || 'bge-small-zh-v1.5-int8'),
+      vectors,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface NeuralVectorStoreLike {
+  getEntitiesNeedingNeuralEmbed(
+    model: string,
+    opts?: { entityIds?: string[]; limit?: number; includeArchived?: boolean }
+  ): { id: string; text: string; textHash: string }[];
+  saveNeuralVector(entityId: string, model: string, vec: Float32Array, textHash: string): void;
+}
+
+export async function syncEntityNeuralEmbeddings(
+  store: NeuralVectorStoreLike,
+  cfg: GateConfig,
+  opts?: { entityIds?: string[]; maxBatch?: number; timeoutMs?: number }
+): Promise<{ embedded: number; model: string | null }> {
+  const endpoint = resolveEmbedEndpoint(cfg);
+  if (!endpoint) return { embedded: 0, model: null };
+
+  let activeModel = 'bge-small-zh-v1.5-int8';
+  try {
+    const hUrl = new URL(endpoint);
+    hUrl.pathname = '/health';
+    const hr = await fetch(hUrl.toString(), { signal: AbortSignal.timeout(600) });
+    if (!hr.ok) return { embedded: 0, model: null };
+    const hData = (await hr.json()) as { embed_ready?: boolean; embed_model?: string };
+    if (!hData.embed_ready) return { embedded: 0, model: null };
+    if (hData.embed_model) activeModel = String(hData.embed_model);
+  } catch {
+    return { embedded: 0, model: null };
+  }
+
+  const todo = store.getEntitiesNeedingNeuralEmbed(activeModel, {
+    entityIds: opts?.entityIds,
+    limit: opts?.maxBatch ?? 64,
+  });
+  if (todo.length === 0) return { embedded: 0, model: activeModel };
+
+  let embedded = 0;
+  const chunkSize = 32;
+  for (let i = 0; i < todo.length; i += chunkSize) {
+    const slice = todo.slice(i, i + chunkSize);
+    const res = await fetchEmbeddings(
+      cfg,
+      slice.map((s) => s.text),
+      opts?.timeoutMs ?? 6000
+    );
+    if (!res) break;
+    activeModel = res.model;
+    for (let j = 0; j < slice.length; j++) {
+      store.saveNeuralVector(slice[j].id, res.model, res.vectors[j], slice[j].textHash);
+      embedded += 1;
+    }
+  }
+  return { embedded, model: activeModel };
+}
+
 export function loadGateConfig(dataDir: string): GateConfig {
   let fileCfg: Partial<GateConfig> = {};
   const p = configPathOf(dataDir);
@@ -278,7 +380,9 @@ export async function gateRecallCandidates(
     !isLocalEndpoint(cfg.baseUrl);
 
   if (cfg.provider === 'off' || blockedForProject || !cfg.baseUrl) {
-    const localKept = candidates.filter((h) => h.score >= 0.36).slice(0, 3);
+    const localKept = candidates
+      .filter((h) => (h.viaGraph ? h.score >= 0.24 : h.score >= 0.36))
+      .slice(0, 3);
     return { hits: localKept, usedEngine: 'local', blockedByGate: false };
   }
 

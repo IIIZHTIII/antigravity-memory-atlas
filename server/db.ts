@@ -275,6 +275,16 @@ export class MemoryDatabase {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS entity_neural_vectors (
+        entity_id TEXT PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        vector_blob BLOB NOT NULL,
+        text_hash TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_entity_neural_model ON entity_neural_vectors(model);
+
       CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
         entity_id UNINDEXED,
         name_tokens,
@@ -373,6 +383,87 @@ export class MemoryDatabase {
          ON CONFLICT(entity_id) DO UPDATE SET vector_blob = excluded.vector_blob, updated_at = excluded.updated_at`
       )
       .run(entityId, buf, new Date().toISOString());
+  }
+
+  public buildNeuralEmbedText(ent: MemoryEntity): string {
+    const obsPreview = ent.observations
+      .slice(0, 4)
+      .map((o) => o.content.trim())
+      .filter(Boolean)
+      .join('；')
+      .slice(0, 360);
+    const tagsStr = ent.tags.length > 0 ? ` [${ent.tags.slice(0, 8).join(', ')}]` : '';
+    const head = `[${ent.entityType}|${ent.project}] ${ent.name}${tagsStr}`;
+    const body = [ent.summary?.trim(), obsPreview].filter(Boolean).join('\n');
+    return `${head}\n${body}`.trim().slice(0, 720);
+  }
+
+  public computeTextHash(text: string): string {
+    return crypto.createHash('sha1').update(text).digest('hex').slice(0, 12);
+  }
+
+  public saveNeuralVector(entityId: string, model: string, vec: Float32Array, textHash: string): void {
+    const buf = Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
+    this.db
+      .prepare(
+        `INSERT INTO entity_neural_vectors (entity_id, model, vector_blob, text_hash, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(entity_id) DO UPDATE SET
+           model = excluded.model,
+           vector_blob = excluded.vector_blob,
+           text_hash = excluded.text_hash,
+           updated_at = excluded.updated_at`
+      )
+      .run(entityId, model, buf, textHash, new Date().toISOString());
+  }
+
+  public getEntitiesNeedingNeuralEmbed(
+    model: string,
+    opts?: { entityIds?: string[]; limit?: number; includeArchived?: boolean }
+  ): { id: string; text: string; textHash: string }[] {
+    const existingRows = this.db
+      .prepare('SELECT entity_id, model, text_hash FROM entity_neural_vectors')
+      .all() as { entity_id: string; model: string; text_hash: string }[];
+    const existingMap = new Map(existingRows.map((r) => [r.entity_id, r]));
+
+    const entities = opts?.entityIds?.length
+      ? (opts.entityIds.map((id) => this.getEntityById(id)).filter(Boolean) as MemoryEntity[])
+      : this.getAllEntities().filter((e) => opts?.includeArchived || e.status !== 'archived');
+
+    const limit = Math.max(1, opts?.limit ?? 1000);
+    const out: { id: string; text: string; textHash: string }[] = [];
+    for (const ent of entities) {
+      const text = this.buildNeuralEmbedText(ent);
+      const textHash = this.computeTextHash(text);
+      const prev = existingMap.get(ent.id);
+      if (!prev || prev.model !== model || prev.text_hash !== textHash) {
+        out.push({ id: ent.id, text, textHash });
+        if (out.length >= limit) break;
+      }
+    }
+    return out;
+  }
+
+  public getNeuralVectorStats(): { totalActive: number; embeddedActive: number; models: string[] } {
+    const totRow = this.db
+      .prepare("SELECT COUNT(*) AS c FROM entities WHERE status != 'archived'")
+      .get() as { c: number } | undefined;
+    const embRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS c
+         FROM entity_neural_vectors nv
+         JOIN entities e ON e.id = nv.entity_id
+         WHERE e.status != 'archived'`
+      )
+      .get() as { c: number } | undefined;
+    const modelRows = this.db
+      .prepare('SELECT DISTINCT model FROM entity_neural_vectors')
+      .all() as { model: string }[];
+    return {
+      totalActive: Number(totRow?.c ?? 0),
+      embeddedActive: Number(embRow?.c ?? 0),
+      models: modelRows.map((m) => m.model),
+    };
   }
 
   public getEntityById(id: string): MemoryEntity | null {
@@ -1224,12 +1315,19 @@ export class MemoryDatabase {
   /**
    * Three-way hybrid search:
    * 1. CJK-aware FTS5 BM25
-   * 2. Local 256-dim hashed semantic vector cosine similarity
-   * 3. Importance + recency boost + 1-hop knowledge graph spreading activation
+   * 2. Neural 512-dim embeddings (when local ONNX server is active) with zero-dependency FNV-1a 512-dim fallback
+   * 3. Importance + recency boost + 1-hop knowledge graph spreading activation (viaGraph passthrough)
    */
   public hybridSearch(
     query: string,
-    opts?: { limit?: number; project?: string; includeArchived?: boolean; recordAccess?: boolean }
+    opts?: {
+      limit?: number;
+      project?: string;
+      includeArchived?: boolean;
+      recordAccess?: boolean;
+      queryNeuralVec?: Float32Array | null;
+      neuralModel?: string | null;
+    }
   ): SearchHit[] {
     const limit = Math.max(1, Math.min(30, opts?.limit ?? 8));
     const includeArchived = opts?.includeArchived ?? false;
@@ -1281,6 +1379,28 @@ export class MemoryDatabase {
       if (sim > 0.05) vecScores.set(r.entity_id, sim);
     }
 
+    // Optional calibrated neural embedding similarity (BGE v1.5 anisotropic floor ~0.42)
+    const neuralScores = new Map<string, number>();
+    const qNeural = opts?.queryNeuralVec;
+    if (qNeural && qNeural.length > 0) {
+      const nRows = opts?.neuralModel
+        ? (this.db
+            .prepare('SELECT entity_id, vector_blob FROM entity_neural_vectors WHERE model = ?')
+            .all(opts.neuralModel) as { entity_id: string; vector_blob: Uint8Array }[])
+        : (this.db
+            .prepare('SELECT entity_id, vector_blob FROM entity_neural_vectors')
+            .all() as { entity_id: string; vector_blob: Uint8Array }[]);
+      const dim = qNeural.length;
+      for (const r of nRows) {
+        const bytes = r.vector_blob;
+        if (!bytes || bytes.byteLength !== dim * 4) continue;
+        const arr = new Float32Array(bytes.buffer, bytes.byteOffset, dim);
+        const rawCos = cosineSimilarity(qNeural, arr);
+        const calibrated = Math.max(0, Math.min(1, (rawCos - 0.42) / 0.42));
+        if (calibrated > 0.04) neuralScores.set(r.entity_id, calibrated);
+      }
+    }
+
     const allEntities = this.getAllEntities();
     const allRelations = this.getAllRelations();
     const entityMap = new Map(allEntities.map((e) => [e.id, e]));
@@ -1293,6 +1413,8 @@ export class MemoryDatabase {
       ftsScore: number;
       semanticScore: number;
       matchedObservations: string[];
+      viaGraph?: boolean;
+      viaGraphFrom?: string;
     }[] = [];
 
     for (const ent of allEntities) {
@@ -1302,7 +1424,10 @@ export class MemoryDatabase {
       }
 
       let fts = ftsScores.get(ent.id) ?? 0;
-      const sem = vecScores.get(ent.id) ?? 0;
+      const fnvSem = vecScores.get(ent.id) ?? 0;
+      const neuralSem = neuralScores.get(ent.id) ?? 0;
+      const hasNeural = neuralSem > 0;
+      const sem = hasNeural ? Math.max(fnvSem, neuralSem) : fnvSem;
 
       // Exact/substring boost for entity name or tags
       let exactBoost = 0;
@@ -1325,8 +1450,9 @@ export class MemoryDatabase {
 
       if (fts === 0 && sem < 0.22 && exactBoost === 0) continue;
 
-      // Multiplicative prior weighting so high importance/pinned never causes false positives without text relevance
-      const textRelevance = 0.56 * fts + 0.34 * sem + exactBoost;
+      // Multiplicative prior weighting; when lexical overlap is zero, allow strong neural paraphrases into pool
+      const semWeight = hasNeural ? (fts === 0 ? 0.62 : 0.44) : 0.34;
+      const textRelevance = 0.56 * fts + semWeight * sem + exactBoost;
       if (textRelevance < 0.18) continue;
 
       const impNorm = (ent.importance - 1) / 4; // 0..1
@@ -1345,12 +1471,12 @@ export class MemoryDatabase {
       });
     }
 
-    // True 1-hop graph spreading activation from top direct hits
+    // True 1-hop graph spreading activation from top direct hits (calibrated so neighbors actually reach reranker)
     scored.sort((a, b) => b.score - a.score);
     const scoreById = new Map(scored.map((s) => [s.entity.id, s]));
     const seeds = scored.slice(0, 8);
     for (const seed of seeds) {
-      if (seed.score < 0.28) continue;
+      if (seed.score < 0.26) continue;
       for (const r of allRelations) {
         if (r.relationType === 'PART_OF' && seed.entity.entityType === 'project') continue;
         const nbId = r.fromId === seed.entity.id ? r.toId : r.toId === seed.entity.id ? r.fromId : null;
@@ -1361,17 +1487,21 @@ export class MemoryDatabase {
         if (opts?.project && opts.project !== 'all' && nbEnt.project !== opts.project && nbEnt.project !== '__global__') {
           continue;
         }
-        const boost = Math.min(0.18, seed.score * (r.weight || 0.65) * 0.16);
+        const boost = Math.min(0.28, seed.score * (r.weight || 0.65) * 0.32);
         const existing = scoreById.get(nbId);
         if (existing) {
-          existing.score = Number((existing.score + boost).toFixed(4));
-        } else if (boost >= 0.12) {
+          existing.score = Number((existing.score + boost * 0.6).toFixed(4));
+        } else if (boost >= 0.08) {
+          const nbSem = Math.max(vecScores.get(nbId) ?? 0, neuralScores.get(nbId) ?? 0);
+          const graphScore = Math.min(0.42, boost + 0.30 * nbSem);
           const item = {
             entity: nbEnt,
-            score: Number(boost.toFixed(4)),
+            score: Number(graphScore.toFixed(4)),
             ftsScore: 0,
-            semanticScore: Number((vecScores.get(nbId) ?? 0).toFixed(4)),
+            semanticScore: Number(nbSem.toFixed(4)),
             matchedObservations: [],
+            viaGraph: true,
+            viaGraphFrom: seed.entity.name,
           };
           scoreById.set(nbId, item);
           scored.push(item);
@@ -1380,7 +1510,17 @@ export class MemoryDatabase {
     }
 
     scored.sort((a, b) => b.score - a.score);
-    const top = scored.slice(0, limit);
+    let top = scored.slice(0, limit);
+    // Reserve up to 2 slots for strong 1-hop graph neighbors when limit >= 6 so reranker can judge them
+    if (limit >= 6) {
+      const topIds = new Set(top.map((t) => t.entity.id));
+      const extraGraph = scored
+        .filter((s) => s.viaGraph && !topIds.has(s.entity.id) && s.score >= 0.12)
+        .slice(0, 2);
+      if (extraGraph.length > 0 && top.length >= limit) {
+        top = [...top.slice(0, limit - extraGraph.length), ...extraGraph];
+      }
+    }
 
     if (opts?.recordAccess && top.length > 0) {
       const now = new Date().toISOString();

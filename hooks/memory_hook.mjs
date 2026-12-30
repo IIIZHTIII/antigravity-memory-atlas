@@ -297,6 +297,16 @@ var MemoryDatabase = class {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS entity_neural_vectors (
+        entity_id TEXT PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        vector_blob BLOB NOT NULL,
+        text_hash TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_entity_neural_model ON entity_neural_vectors(model);
+
       CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
         entity_id UNINDEXED,
         name_tokens,
@@ -374,6 +384,61 @@ var MemoryDatabase = class {
          VALUES (?, ?, ?)
          ON CONFLICT(entity_id) DO UPDATE SET vector_blob = excluded.vector_blob, updated_at = excluded.updated_at`
     ).run(entityId, buf, (/* @__PURE__ */ new Date()).toISOString());
+  }
+  buildNeuralEmbedText(ent) {
+    const obsPreview = ent.observations.slice(0, 4).map((o) => o.content.trim()).filter(Boolean).join("\uFF1B").slice(0, 360);
+    const tagsStr = ent.tags.length > 0 ? ` [${ent.tags.slice(0, 8).join(", ")}]` : "";
+    const head = `[${ent.entityType}|${ent.project}] ${ent.name}${tagsStr}`;
+    const body = [ent.summary?.trim(), obsPreview].filter(Boolean).join("\n");
+    return `${head}
+${body}`.trim().slice(0, 720);
+  }
+  computeTextHash(text) {
+    return crypto.createHash("sha1").update(text).digest("hex").slice(0, 12);
+  }
+  saveNeuralVector(entityId, model, vec, textHash) {
+    const buf = Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
+    this.db.prepare(
+      `INSERT INTO entity_neural_vectors (entity_id, model, vector_blob, text_hash, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(entity_id) DO UPDATE SET
+           model = excluded.model,
+           vector_blob = excluded.vector_blob,
+           text_hash = excluded.text_hash,
+           updated_at = excluded.updated_at`
+    ).run(entityId, model, buf, textHash, (/* @__PURE__ */ new Date()).toISOString());
+  }
+  getEntitiesNeedingNeuralEmbed(model, opts) {
+    const existingRows = this.db.prepare("SELECT entity_id, model, text_hash FROM entity_neural_vectors").all();
+    const existingMap = new Map(existingRows.map((r) => [r.entity_id, r]));
+    const entities = opts?.entityIds?.length ? opts.entityIds.map((id) => this.getEntityById(id)).filter(Boolean) : this.getAllEntities().filter((e) => opts?.includeArchived || e.status !== "archived");
+    const limit = Math.max(1, opts?.limit ?? 1e3);
+    const out = [];
+    for (const ent of entities) {
+      const text = this.buildNeuralEmbedText(ent);
+      const textHash = this.computeTextHash(text);
+      const prev = existingMap.get(ent.id);
+      if (!prev || prev.model !== model || prev.text_hash !== textHash) {
+        out.push({ id: ent.id, text, textHash });
+        if (out.length >= limit) break;
+      }
+    }
+    return out;
+  }
+  getNeuralVectorStats() {
+    const totRow = this.db.prepare("SELECT COUNT(*) AS c FROM entities WHERE status != 'archived'").get();
+    const embRow = this.db.prepare(
+      `SELECT COUNT(*) AS c
+         FROM entity_neural_vectors nv
+         JOIN entities e ON e.id = nv.entity_id
+         WHERE e.status != 'archived'`
+    ).get();
+    const modelRows = this.db.prepare("SELECT DISTINCT model FROM entity_neural_vectors").all();
+    return {
+      totalActive: Number(totRow?.c ?? 0),
+      embeddedActive: Number(embRow?.c ?? 0),
+      models: modelRows.map((m) => m.model)
+    };
   }
   getEntityById(id) {
     const row = this.db.prepare("SELECT * FROM entities WHERE id = ?").get(id);
@@ -1054,8 +1119,8 @@ var MemoryDatabase = class {
   /**
    * Three-way hybrid search:
    * 1. CJK-aware FTS5 BM25
-   * 2. Local 256-dim hashed semantic vector cosine similarity
-   * 3. Importance + recency boost + 1-hop knowledge graph spreading activation
+   * 2. Neural 512-dim embeddings (when local ONNX server is active) with zero-dependency FNV-1a 512-dim fallback
+   * 3. Importance + recency boost + 1-hop knowledge graph spreading activation (viaGraph passthrough)
    */
   hybridSearch(query, opts) {
     const limit = Math.max(1, Math.min(30, opts?.limit ?? 8));
@@ -1094,6 +1159,20 @@ var MemoryDatabase = class {
       const sim = cosineSimilarity(qVec, arr);
       if (sim > 0.05) vecScores.set(r.entity_id, sim);
     }
+    const neuralScores = /* @__PURE__ */ new Map();
+    const qNeural = opts?.queryNeuralVec;
+    if (qNeural && qNeural.length > 0) {
+      const nRows = opts?.neuralModel ? this.db.prepare("SELECT entity_id, vector_blob FROM entity_neural_vectors WHERE model = ?").all(opts.neuralModel) : this.db.prepare("SELECT entity_id, vector_blob FROM entity_neural_vectors").all();
+      const dim = qNeural.length;
+      for (const r of nRows) {
+        const bytes = r.vector_blob;
+        if (!bytes || bytes.byteLength !== dim * 4) continue;
+        const arr = new Float32Array(bytes.buffer, bytes.byteOffset, dim);
+        const rawCos = cosineSimilarity(qNeural, arr);
+        const calibrated = Math.max(0, Math.min(1, (rawCos - 0.42) / 0.42));
+        if (calibrated > 0.04) neuralScores.set(r.entity_id, calibrated);
+      }
+    }
     const allEntities = this.getAllEntities();
     const allRelations = this.getAllRelations();
     const entityMap = new Map(allEntities.map((e) => [e.id, e]));
@@ -1106,7 +1185,10 @@ var MemoryDatabase = class {
         continue;
       }
       let fts = ftsScores.get(ent.id) ?? 0;
-      const sem = vecScores.get(ent.id) ?? 0;
+      const fnvSem = vecScores.get(ent.id) ?? 0;
+      const neuralSem = neuralScores.get(ent.id) ?? 0;
+      const hasNeural = neuralSem > 0;
+      const sem = hasNeural ? Math.max(fnvSem, neuralSem) : fnvSem;
       let exactBoost = 0;
       if (ent.name.toLowerCase() === lowerQ) exactBoost = 0.55;
       else if (ent.name.toLowerCase().includes(lowerQ)) exactBoost = 0.32;
@@ -1120,7 +1202,8 @@ var MemoryDatabase = class {
         fts = 0.25;
       }
       if (fts === 0 && sem < 0.22 && exactBoost === 0) continue;
-      const textRelevance = 0.56 * fts + 0.34 * sem + exactBoost;
+      const semWeight = hasNeural ? fts === 0 ? 0.62 : 0.44 : 0.34;
+      const textRelevance = 0.56 * fts + semWeight * sem + exactBoost;
       if (textRelevance < 0.18) continue;
       const impNorm = (ent.importance - 1) / 4;
       const ageDays = Math.max(0, (nowMs - new Date(ent.updatedAt).getTime()) / 864e5);
@@ -1139,7 +1222,7 @@ var MemoryDatabase = class {
     const scoreById = new Map(scored.map((s) => [s.entity.id, s]));
     const seeds = scored.slice(0, 8);
     for (const seed of seeds) {
-      if (seed.score < 0.28) continue;
+      if (seed.score < 0.26) continue;
       for (const r of allRelations) {
         if (r.relationType === "PART_OF" && seed.entity.entityType === "project") continue;
         const nbId = r.fromId === seed.entity.id ? r.toId : r.toId === seed.entity.id ? r.fromId : null;
@@ -1150,17 +1233,21 @@ var MemoryDatabase = class {
         if (opts?.project && opts.project !== "all" && nbEnt.project !== opts.project && nbEnt.project !== "__global__") {
           continue;
         }
-        const boost = Math.min(0.18, seed.score * (r.weight || 0.65) * 0.16);
+        const boost = Math.min(0.28, seed.score * (r.weight || 0.65) * 0.32);
         const existing = scoreById.get(nbId);
         if (existing) {
-          existing.score = Number((existing.score + boost).toFixed(4));
-        } else if (boost >= 0.12) {
+          existing.score = Number((existing.score + boost * 0.6).toFixed(4));
+        } else if (boost >= 0.08) {
+          const nbSem = Math.max(vecScores.get(nbId) ?? 0, neuralScores.get(nbId) ?? 0);
+          const graphScore = Math.min(0.42, boost + 0.3 * nbSem);
           const item = {
             entity: nbEnt,
-            score: Number(boost.toFixed(4)),
+            score: Number(graphScore.toFixed(4)),
             ftsScore: 0,
-            semanticScore: Number((vecScores.get(nbId) ?? 0).toFixed(4)),
-            matchedObservations: []
+            semanticScore: Number(nbSem.toFixed(4)),
+            matchedObservations: [],
+            viaGraph: true,
+            viaGraphFrom: seed.entity.name
           };
           scoreById.set(nbId, item);
           scored.push(item);
@@ -1168,7 +1255,14 @@ var MemoryDatabase = class {
       }
     }
     scored.sort((a, b) => b.score - a.score);
-    const top = scored.slice(0, limit);
+    let top = scored.slice(0, limit);
+    if (limit >= 6) {
+      const topIds = new Set(top.map((t) => t.entity.id));
+      const extraGraph = scored.filter((s) => s.viaGraph && !topIds.has(s.entity.id) && s.score >= 0.12).slice(0, 2);
+      if (extraGraph.length > 0 && top.length >= limit) {
+        top = [...top.slice(0, limit - extraGraph.length), ...extraGraph];
+      }
+    }
     if (opts?.recordAccess && top.length > 0) {
       const now = (/* @__PURE__ */ new Date()).toISOString();
       const stmt = this.db.prepare(
@@ -1394,6 +1488,83 @@ function isLocalEndpoint(urlStr) {
     return false;
   }
 }
+function resolveEmbedEndpoint(cfg) {
+  const envUrl = process.env.MEMORY_ATLAS_EMBED_URL?.trim();
+  if (envUrl) return envUrl;
+  if (cfg.baseUrl && isLocalEndpoint(cfg.baseUrl)) {
+    try {
+      const u = new URL(cfg.baseUrl);
+      u.pathname = "/v1/embeddings";
+      u.search = "";
+      return u.toString();
+    } catch {
+      return null;
+    }
+  }
+  return "http://127.0.0.1:8788/v1/embeddings";
+}
+async function fetchEmbeddings(cfg, texts, timeoutMs) {
+  if (texts.length === 0) return null;
+  const endpoint = resolveEmbedEndpoint(cfg);
+  if (!endpoint) return null;
+  try {
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(timeoutMs ?? Math.min(2500, Math.max(400, cfg.timeoutMs))),
+      body: JSON.stringify({ input: texts })
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    if (!Array.isArray(data.data) || data.data.length !== texts.length) return null;
+    const sorted = [...data.data].sort((a, b) => a.index - b.index);
+    const vectors = sorted.map((d) => new Float32Array(d.embedding));
+    return {
+      model: String(data.model || "bge-small-zh-v1.5-int8"),
+      vectors
+    };
+  } catch {
+    return null;
+  }
+}
+async function syncEntityNeuralEmbeddings(store, cfg, opts) {
+  const endpoint = resolveEmbedEndpoint(cfg);
+  if (!endpoint) return { embedded: 0, model: null };
+  let activeModel = "bge-small-zh-v1.5-int8";
+  try {
+    const hUrl = new URL(endpoint);
+    hUrl.pathname = "/health";
+    const hr = await fetch(hUrl.toString(), { signal: AbortSignal.timeout(600) });
+    if (!hr.ok) return { embedded: 0, model: null };
+    const hData = await hr.json();
+    if (!hData.embed_ready) return { embedded: 0, model: null };
+    if (hData.embed_model) activeModel = String(hData.embed_model);
+  } catch {
+    return { embedded: 0, model: null };
+  }
+  const todo = store.getEntitiesNeedingNeuralEmbed(activeModel, {
+    entityIds: opts?.entityIds,
+    limit: opts?.maxBatch ?? 64
+  });
+  if (todo.length === 0) return { embedded: 0, model: activeModel };
+  let embedded = 0;
+  const chunkSize = 32;
+  for (let i = 0; i < todo.length; i += chunkSize) {
+    const slice = todo.slice(i, i + chunkSize);
+    const res = await fetchEmbeddings(
+      cfg,
+      slice.map((s) => s.text),
+      opts?.timeoutMs ?? 6e3
+    );
+    if (!res) break;
+    activeModel = res.model;
+    for (let j = 0; j < slice.length; j++) {
+      store.saveNeuralVector(slice[j].id, res.model, res.vectors[j], slice[j].textHash);
+      embedded += 1;
+    }
+  }
+  return { embedded, model: activeModel };
+}
 function loadGateConfig(dataDir) {
   let fileCfg = {};
   const p = configPathOf(dataDir);
@@ -1551,7 +1722,7 @@ async function gateRecallCandidates(query, candidates, cfg, projectHint) {
   }
   const blockedForProject = projectHint && cfg.disabledProjects.some((p) => p.toLowerCase() === projectHint.toLowerCase()) && !isLocalEndpoint(cfg.baseUrl);
   if (cfg.provider === "off" || blockedForProject || !cfg.baseUrl) {
-    const localKept2 = candidates.filter((h) => h.score >= 0.36).slice(0, 3);
+    const localKept2 = candidates.filter((h) => h.viaGraph ? h.score >= 0.24 : h.score >= 0.36).slice(0, 3);
     return { hits: localKept2, usedEngine: "local", blockedByGate: false };
   }
   if (!isLocalEndpoint(cfg.baseUrl) && !cfg.apiKey) {
@@ -2361,12 +2532,62 @@ function saveHookState(statePath, state) {
   }
 }
 function detectProjectHint(workspacePaths = [], cwd = "", knownProjects = []) {
-  const first = workspacePaths && workspacePaths[0] || cwd || "";
-  if (!first) return void 0;
-  const base = path4.basename(path4.normalize(first)).trim();
-  if (!base || /^[A-Za-z]:?$/.test(base)) return void 0;
-  const exact = knownProjects.find((p) => p.toLowerCase() === base.toLowerCase());
-  return exact || base;
+  const roots = [...workspacePaths, cwd].map((p) => p ? path4.normalize(p).trim() : "").filter(Boolean);
+  const first = roots[0] || "";
+  const basenames = roots.map((r) => path4.basename(r).trim()).filter((b) => b && !/^[A-Za-z]:?$/.test(b));
+  const joinedLower = roots.join(" ").toLowerCase();
+  for (const base of basenames) {
+    const exact = knownProjects.find((p) => p.toLowerCase() === base.toLowerCase());
+    if (exact) return exact;
+  }
+  let bestProj;
+  let bestScore = 0;
+  for (const proj of knownProjects) {
+    const pLower = proj.toLowerCase();
+    let score = 0;
+    if (joinedLower.includes(pLower)) score = Math.max(score, 100 + pLower.length);
+    for (const base of basenames) {
+      const bLower = base.toLowerCase();
+      if (bLower.length >= 2 && pLower.includes(bLower)) {
+        score = Math.max(score, 80 + bLower.length);
+      } else if (pLower.length >= 2 && bLower.includes(pLower)) {
+        score = Math.max(score, 85 + pLower.length);
+      }
+    }
+    const projTokens = pLower.split(/[\s/_-]+/).filter((t) => t.length >= 2);
+    for (const tok of projTokens) {
+      if (basenames.some((b) => b.toLowerCase().includes(tok))) {
+        score = Math.max(score, 60 + tok.length);
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestProj = proj;
+    }
+  }
+  if (bestProj) return bestProj;
+  if (first) {
+    const base = path4.basename(first).trim();
+    if (base && !/^[A-Za-z]:?$/.test(base)) return base;
+  }
+  return void 0;
+}
+function detectQueryProjectHint(query, knownProjects) {
+  const qLower = query.toLowerCase();
+  if (!qLower) return void 0;
+  for (const proj of knownProjects) {
+    const pLower = proj.toLowerCase();
+    if (pLower.length >= 2 && qLower.includes(pLower)) return proj;
+    const asciiTokens = pLower.match(/[a-z][a-z0-9_-]{3,}/g) ?? [];
+    for (const tok of asciiTokens) {
+      if (qLower.includes(tok)) return proj;
+    }
+  }
+  if (/(?:memory-atlas|context-ring|codex-bridge|exp-board|gpu-pilot|blind-eval|night-lab|compact-new|插件)/i.test(query)) {
+    const toolProj = knownProjects.find((p) => /antigravity|工具链|plugin/i.test(p));
+    if (toolProj) return toolProj;
+  }
+  return void 0;
 }
 function buildBudgetedXmlBlock(openTag, header, lines, closeTag, maxChars) {
   const kept = [];
@@ -2537,6 +2758,9 @@ async function main() {
             path4.basename(handoverPath),
             `\u81EA\u52A8\u53BB\u91CD\u540C\u6B65\u4EA4\u63A5\u6458\u8981 (\u539F\u5B50\u8282\u70B9 ${res.upsertedAtoms} \xB7 \u8BED\u4E49\u5408\u5E76 ${res.mergedSimilar} \xB7 \u5F52\u6863\u65E7\u9879 ${res.archivedStale})`
           );
+          const cfg2 = loadGateConfig(dataDir);
+          await syncEntityNeuralEmbeddings(db2, cfg2, { maxBatch: 24, timeoutMs: 1200 }).catch(() => {
+          });
         }
         const allStates = loadHookState(statePath);
         const convState = allStates[convId] ?? { lastQueryHash: "", turn: 1, injectedAtTurn: {} };
@@ -2676,12 +2900,20 @@ async function main() {
     }
     convState.lastQueryHash = qHash;
     convState.turn += 1;
+    const queryProjectHint = detectQueryProjectHint(query, knownProjects);
+    const effectiveProjectHint = queryProjectHint || projectHint;
+    const isCrossProjectQuery = Boolean(queryProjectHint && projectHint && queryProjectHint !== projectHint);
+    const embedRes = await fetchEmbeddings(cfg, [query.slice(0, 260)], Math.min(600, cfg.timeoutMs));
+    const queryNeuralVec = embedRes?.vectors[0] ?? null;
+    const neuralModel = embedRes?.model ?? null;
     const rawHits = db.hybridSearch(query, {
-      limit: 12,
+      limit: 14,
       includeArchived: false,
-      recordAccess: false
+      recordAccess: false,
+      queryNeuralVec,
+      neuralModel
     });
-    const filtered = rawHits.filter((h) => {
+    const scoredPool = rawHits.filter((h) => {
       if (cfg.skipRuleNodes && h.entity.entityType === "rule") return false;
       const lastTurn = convState.injectedAtTurn[h.entity.id];
       if (lastTurn !== void 0 && convState.turn - lastTurn < cfg.cooldownTurns) {
@@ -2690,13 +2922,18 @@ async function main() {
       return true;
     }).map((h) => {
       let adjusted = h.score;
-      if (projectHint && h.entity.project === projectHint) adjusted += 0.07;
+      if (effectiveProjectHint && h.entity.project === effectiveProjectHint) {
+        adjusted += isCrossProjectQuery ? 0.09 : 0.06;
+      }
       if (h.entity.name.startsWith("\u63D2\u4EF6:") && !/插件|plugin|mcp/i.test(query)) {
         adjusted -= 0.1;
       }
       return { ...h, score: Number(adjusted.toFixed(4)) };
-    }).filter((h) => h.score >= 0.24).sort((a, b) => b.score - a.score).slice(0, 8);
-    const gated = await gateRecallCandidates(query, filtered, cfg, projectHint);
+    });
+    const directCandidates = scoredPool.filter((h) => !h.viaGraph && h.score >= 0.22).sort((a, b) => b.score - a.score).slice(0, 6);
+    const graphCandidates = scoredPool.filter((h) => Boolean(h.viaGraph) && h.score >= 0.1).sort((a, b) => b.score - a.score).slice(0, 2);
+    const filtered = [...directCandidates, ...graphCandidates].sort((a, b) => b.score - a.score).slice(0, 8);
+    const gated = await gateRecallCandidates(query, filtered, cfg, effectiveProjectHint);
     if (gated.hits.length === 0) {
       allStates[convId] = convState;
       saveHookState(statePath, allStates);

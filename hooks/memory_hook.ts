@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MemoryDatabase } from '../server/db.js';
-import { gateRecallCandidates, loadGateConfig } from '../server/gate.js';
+import {
+  fetchEmbeddings,
+  gateRecallCandidates,
+  loadGateConfig,
+  syncEntityNeuralEmbeddings,
+} from '../server/gate.js';
 import { isHandoverMarkdownPath, seedIfEmpty, syncHandoverFile } from '../server/sync.js';
 
 interface ToolCallPayload {
@@ -121,13 +126,84 @@ function saveHookState(statePath: string, state: Record<string, ConvHookState>):
   }
 }
 
-function detectProjectHint(workspacePaths: string[] = [], cwd = '', knownProjects: string[] = []): string | undefined {
-  const first = (workspacePaths && workspacePaths[0]) || cwd || '';
-  if (!first) return undefined;
-  const base = path.basename(path.normalize(first)).trim();
-  if (!base || /^[A-Za-z]:?$/.test(base)) return undefined;
-  const exact = knownProjects.find((p) => p.toLowerCase() === base.toLowerCase());
-  return exact || base;
+function detectProjectHint(
+  workspacePaths: string[] = [],
+  cwd = '',
+  knownProjects: string[] = []
+): string | undefined {
+  const roots = [...workspacePaths, cwd].map((p) => (p ? path.normalize(p).trim() : '')).filter(Boolean);
+  const first = roots[0] || '';
+  const basenames = roots
+    .map((r) => path.basename(r).trim())
+    .filter((b) => b && !/^[A-Za-z]:?$/.test(b));
+  const joinedLower = roots.join(' ').toLowerCase();
+
+  // 1. Exact case-insensitive match on workspace folder basename
+  for (const base of basenames) {
+    const exact = knownProjects.find((p) => p.toLowerCase() === base.toLowerCase());
+    if (exact) return exact;
+  }
+
+  // 2. Dynamic match against known projects in SQLite (no hardcoded private paths)
+  let bestProj: string | undefined;
+  let bestScore = 0;
+  for (const proj of knownProjects) {
+    const pLower = proj.toLowerCase();
+    let score = 0;
+    if (joinedLower.includes(pLower)) score = Math.max(score, 100 + pLower.length);
+    for (const base of basenames) {
+      const bLower = base.toLowerCase();
+      if (bLower.length >= 2 && pLower.includes(bLower)) {
+        score = Math.max(score, 80 + bLower.length);
+      } else if (pLower.length >= 2 && bLower.includes(pLower)) {
+        score = Math.max(score, 85 + pLower.length);
+      }
+    }
+    // Check meaningful tokens inside known project name (e.g. "Antigravity 工具链" -> "antigravity")
+    const projTokens = pLower.split(/[\s/_-]+/).filter((t) => t.length >= 2);
+    for (const tok of projTokens) {
+      if (basenames.some((b) => b.toLowerCase().includes(tok))) {
+        score = Math.max(score, 60 + tok.length);
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestProj = proj;
+    }
+  }
+  if (bestProj) return bestProj;
+
+  if (first) {
+    const base = path.basename(first).trim();
+    if (base && !/^[A-Za-z]:?$/.test(base)) return base;
+  }
+  return undefined;
+}
+
+/**
+ * Detect whether the user's query explicitly targets a specific project (cross-project override),
+ * e.g. asking about `context-ring` / `memory-atlas` plugins while inside another workspace.
+ */
+function detectQueryProjectHint(query: string, knownProjects: string[]): string | undefined {
+  const qLower = query.toLowerCase();
+  if (!qLower) return undefined;
+
+  // Direct mention of a known project name or distinctive ASCII slug
+  for (const proj of knownProjects) {
+    const pLower = proj.toLowerCase();
+    if (pLower.length >= 2 && qLower.includes(pLower)) return proj;
+    const asciiTokens = pLower.match(/[a-z][a-z0-9_-]{3,}/g) ?? [];
+    for (const tok of asciiTokens) {
+      if (qLower.includes(tok)) return proj;
+    }
+  }
+
+  // Mentioning local plugin suite names maps to the toolchain project if present
+  if (/(?:memory-atlas|context-ring|codex-bridge|exp-board|gpu-pilot|blind-eval|night-lab|compact-new|插件)/i.test(query)) {
+    const toolProj = knownProjects.find((p) => /antigravity|工具链|plugin/i.test(p));
+    if (toolProj) return toolProj;
+  }
+  return undefined;
 }
 
 function buildBudgetedXmlBlock(openTag: string, header: string, lines: string[], closeTag: string, maxChars: number): string {
@@ -340,6 +416,8 @@ async function main(): Promise<void> {
             path.basename(handoverPath),
             `自动去重同步交接摘要 (原子节点 ${res.upsertedAtoms} · 语义合并 ${res.mergedSimilar} · 归档旧项 ${res.archivedStale})`
           );
+          const cfg = loadGateConfig(dataDir);
+          await syncEntityNeuralEmbeddings(db, cfg, { maxBatch: 24, timeoutMs: 1200 }).catch(() => {});
         }
         const allStates = loadHookState(statePath);
         const convState = allStates[convId] ?? { lastQueryHash: '', turn: 1, injectedAtTurn: {} };
@@ -538,13 +616,25 @@ async function main(): Promise<void> {
     convState.lastQueryHash = qHash;
     convState.turn += 1;
 
+    // Cross-project override: if user explicitly asks about another project/plugin, don't force workspace bias
+    const queryProjectHint = detectQueryProjectHint(query, knownProjects);
+    const effectiveProjectHint = queryProjectHint || projectHint;
+    const isCrossProjectQuery = Boolean(queryProjectHint && projectHint && queryProjectHint !== projectHint);
+
+    // Optional local neural query embedding (~2ms when ONNX server is running; null fallback offline)
+    const embedRes = await fetchEmbeddings(cfg, [query.slice(0, 260)], Math.min(600, cfg.timeoutMs));
+    const queryNeuralVec = embedRes?.vectors[0] ?? null;
+    const neuralModel = embedRes?.model ?? null;
+
     const rawHits = db.hybridSearch(query, {
-      limit: 12,
+      limit: 14,
       includeArchived: false,
       recordAccess: false,
+      queryNeuralVec,
+      neuralModel,
     });
 
-    const filtered = rawHits
+    const scoredPool = rawHits
       .filter((h) => {
         if (cfg.skipRuleNodes && h.entity.entityType === 'rule') return false;
         const lastTurn = convState.injectedAtTurn[h.entity.id];
@@ -555,17 +645,29 @@ async function main(): Promise<void> {
       })
       .map((h) => {
         let adjusted = h.score;
-        if (projectHint && h.entity.project === projectHint) adjusted += 0.07;
+        if (effectiveProjectHint && h.entity.project === effectiveProjectHint) {
+          adjusted += isCrossProjectQuery ? 0.09 : 0.06;
+        }
         if (h.entity.name.startsWith('插件:') && !/插件|plugin|mcp/i.test(query)) {
           adjusted -= 0.1;
         }
         return { ...h, score: Number(adjusted.toFixed(4)) };
-      })
-      .filter((h) => h.score >= 0.24)
+      });
+
+    // Preserve up to 2 strong 1-hop graph neighbors alongside direct hits so reranker can evaluate them
+    const directCandidates = scoredPool
+      .filter((h) => !h.viaGraph && h.score >= 0.22)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6);
+    const graphCandidates = scoredPool
+      .filter((h) => Boolean(h.viaGraph) && h.score >= 0.1)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 2);
+    const filtered = [...directCandidates, ...graphCandidates]
       .sort((a, b) => b.score - a.score)
       .slice(0, 8);
 
-    const gated = await gateRecallCandidates(query, filtered, cfg, projectHint);
+    const gated = await gateRecallCandidates(query, filtered, cfg, effectiveProjectHint);
 
     if (gated.hits.length === 0) {
       allStates[convId] = convState;

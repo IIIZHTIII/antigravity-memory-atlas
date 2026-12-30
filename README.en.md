@@ -69,6 +69,11 @@ npm run deploy     # Deploys clean runtime files to ~/.gemini/config/plugins/mem
 
 ## Changelog
 
+### v1.3.0 (2026-12-30)
+- **Optional Local 512-d Neural Embeddings (Zero-Dependency Fallback)**: Added a dedicated `entity_neural_vectors` table and OpenAI-compatible `/v1/embeddings` integration (works seamlessly with lightweight local ONNX models such as `bge-small-zh-v1.5-int8`, configurable via `MEMORY_ATLAS_EMBED_URL`), incremental embedding on write/sync, and `scripts/backfill_embeddings.mjs`; silently falls back to local 512-d FNV-1a vectors when offline.
+- **Working 1-Hop Graph Spreading Passthrough**: Fixed the threshold mismatch where 1-hop neighbors capped at `0.18` were dropped by the `0.24` pre-gate filter in `memory_hook.ts` — strong `viaGraph` neighbors now get up to 2 reserved slots into the reranker gate.
+- **Dynamic Project Matching & Cross-Project Query Override**: Matches workspace paths dynamically against known SQLite projects and switches project boost automatically when a user explicitly queries another project or companion plugin.
+
 ### v1.2.0 (2026-12-30)
 - **Minimalist Editorial Graph & Focus Layering**: Redesigned 3D & 2D views with a calm matte palette, balanced 3D Fibonacci constellation layout, subtle orbital guides, and soft cluster washes. The default **Focus** layer surfaces per-project hubs and top salient memories (preventing dense hairballs), with **double-click project drill-down**, a clean filter popover, and a centered frosted bottom dock.
 - **Unbiased 512-d Vectors & FTS5 Fixes**: Fixed sign-bit parity bias in local embeddings (upgraded to 512-d unbiased vectors with automatic re-indexing), corrected FTS5 `bm25()` 4-column weight alignment, and restored true 1-hop spreading activation.
