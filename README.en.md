@@ -1,5 +1,8 @@
 # Memory Atlas
 
+> [!IMPORTANT]
+> **This repository has moved into the unified monorepo [`IIIZHTIII/antigravity-orbit`](https://github.com/IIIZHTIII/antigravity-orbit)** (hosting `memory-atlas`, `context-ring`, `usage-pulse`, `codex-bridge`, plus local ONNX & Codex shared-memory companions, with selective single-plugin install). This standalone repo is archived read-only to preserve existing links.
+
 > [简体中文 README](README.md) · Zero-dependency native plugin for **Google Antigravity** (prebuilt bundles + full TypeScript / React source)
 
 A local SQLite persistent long-term memory system for Google Antigravity featuring an interactive **3D Glass Neural Brain, 2D Knowledge Graph, and Cognitive Analytics Dashboard**. Includes hybrid Chinese/English retrieval (FTS5 + local vectors), automatic session hooks, decision evolution chains (`SUPERSEDES`), memory consolidation, and Obsidian Vault export.

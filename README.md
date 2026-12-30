@@ -1,5 +1,8 @@
 # Memory Atlas · 记忆星图
 
+> [!IMPORTANT]
+> **仓库已合并升级至统一套件 [`IIIZHTIII/antigravity-orbit`](https://github.com/IIIZHTIII/antigravity-orbit)**（含 `memory-atlas`、`context-ring`、`usage-pulse`、`codex-bridge` 及本地 ONNX / Codex 共库伴侣，支持单插件按需选装与全家桶安装）。本独立仓库已归档为只读留存历史版本，后续更新请前往新主库！
+
 > [English README](README.en.md) · 面向 **Google Antigravity** 的零依赖免编译原生插件（含完整 TypeScript / React 开源源码）
 
 面向 Google Antigravity 的本地 SQLite 持久化长期记忆系统与 **3D 玻璃神经脑图 / 2D 知识图谱 / 认知仪表盘**。支持中英混合检索（FTS5 + 本地向量）、会话自动唤起、决策演化链（`SUPERSEDES`）、碎片合并与 Obsidian Vault 导出。
